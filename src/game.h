@@ -20,6 +20,13 @@
 #define TURN_ATTRS  ((uint8_t *)0xDC00)
 #define MAP_SIZE    512
 
+#define BOTTOM_LINE (MAP_TILES + 15 * 32)
+#define TO_ATTRS    0x200                /* from a place in MAP_TILES to the one in MAP_ATTRS */
+
+enum { STATE_READY, STATE_PLAY, STATE_WON, STATE_LOST };
+enum { COVERED, FLAGGED, OPENED, HOLE };
+#define PIC_STAR PIC_BLAST              /* a win has no use for that one, so they share a number and a tile */
+
 extern const pose_t *pose;          /* how the shape stands now. Its bank is always swapped in, except part way through a turn */
 extern uint8_t pose_bank;
 extern uint8_t cells;               /* how many the shape has */
@@ -34,18 +41,25 @@ extern uint8_t burst;               /* burst.c */
 extern palette_color_t sprite_now[32];
 extern uint8_t near[CELLS * NEAR];  /* the cells that touch each cell */
 extern uint8_t keys, pressed, released, busy;
+extern uint8_t state, cursor, flags, near_only, exploding;
 extern uint8_t shape, mines, safe_left;
-extern uint8_t level_back;          /* the level's background */
+extern uint8_t mark[CELLS], mine[CELLS], count[CELLS];
+extern uint8_t level_back, theme_number;                    /* the level's background and colours */
+extern theme_t theme;
+extern uint8_t debug, menu;
+extern uint8_t behind;              /* how many cells next to the cursor's are out of view */
+extern uint16_t seconds, second_started;
 
 uint8_t picture_in(uint8_t id, uint8_t is_close);  /* the picture a cell shows, or 0 */
 uint8_t *hidden_screen(void);
 void draw_top(void);
-void draw_bottom(void);
-void bottom_text(uint8_t x, const char *s);        /* up to a space */
+const uint8_t *near_of(uint8_t id);
+OAM_item_t *place_badges(OAM_item_t *obj);
 uint8_t side_of(uint8_t slot);      /* 0 top, 1 left, 2 right */
 OAM_item_t *place_blast(OAM_item_t *obj);          /* the mine you hit, with the cursor on it, if it is in view */
 void fill_back(uint8_t *attrs);     /* fills MAP_TILES with the background, and attrs with its colours. It swaps in another bank */
-void tint(palette_color_t *c, uint8_t n, uint8_t level);     /* changes colours to suit how the game ended, if it has. level is for the glow */
+/* Changes colours to suit how the game ended, if it has. The first is the back, the second is the text. level is for the glow. */
+void tint(palette_color_t *c, uint8_t n, uint8_t level);
 void make_sprite_colours(void);
 /* Copies blocks of 16 bytes to video memory. It has to start as soon as vsync returns, and there is time for about 110. */
 void send(uint8_t bank, uint8_t *to, const uint8_t *from, uint8_t blocks);
@@ -59,6 +73,26 @@ void play_turn(uint8_t which);
 /* Shows the shape coming apart after you hit a mine, one picture at a time: 1 to BURST_PICTURES. */
 void start_burst(void);
 void draw_burst(uint8_t n);
+
+/* rules.c. See there. */
+#define FREE       255
+#define NOT_SOLVED 0xFFFF
+extern uint8_t level, limit, new_best, badges[MOST_BADGES], badge_count, safe_total;
+extern uint16_t best[LEVELS];
+extern char label[6];
+void choose_level(void) BANKED;
+void deal(void) BANKED;
+void open_cell(void) BANKED;
+void toggle_flag(void) BANKED;
+void time_up(void) BANKED;
+void forget_times(void) BANKED;
+void last_level(void) BANKED;
+uint8_t next_level(void) BANKED;
+
+void show_cheer(uint8_t n) BANKED;                  /* cheer.c */
+void draw_bottom(void) BANKED;                      /* words.c. The next two can only be called from CODE_BANK */
+void bottom_text(uint8_t x, const char *s);
+void bottom_name(uint8_t x, const char *s);         /* up to a space */
 
 /* Swap in CODE_BANK before calling these. show_title says whether SELECT was down when START was pressed. The rest are in debug.c. */
 uint8_t show_title(void);

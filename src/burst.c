@@ -55,13 +55,13 @@ void start_burst(void) {
 static void make_burst_colours(void) {
     palette_color_t named[9];
     uint8_t i, face;
-    named[0] = COLOUR_BACK;
-    named[1] = COLOUR_TEXT;
+    named[0] = theme.back;
+    named[1] = theme.text;
     named[2] = COLOUR_IN;
     for (i = 0; i < 3; i++) {
         face = facing[i] * 3 + i;
-        named[3 + i + i] = covered_colour[face];
-        named[4 + i + i] = open_colour[face];
+        named[3 + i + i] = theme.covered[face];
+        named[4 + i + i] = theme.open[face];
     }
     tint(named, 9, 0);
     for (i = 0; i < 32; i++) burst_palettes[i] = named[burst_colours[i]];
@@ -125,7 +125,7 @@ void draw_burst(uint8_t n) {
         if (axis != 3) thing = PIC_MINE;
         if (thing == PIC_BOOM) went_off = 1;
         obj->tile = thing - 1;
-        obj->prop = sprite_palette[thing - 1];
+        obj->prop = theme.sprite_palette[thing - 1];
         obj++;
     }
     for (i = 0; i < SPARKS && obj != last; i++) {
@@ -135,7 +135,7 @@ void draw_burst(uint8_t n) {
         obj->x = across + 8;
         obj->y = down + 16;
         obj->tile = PIC_DOT - 1;
-        obj->prop = i & 1 ? 6 : 4;      /* white, or orange */
+        obj->prop = i & 1 ? WHITE_SPRITE : 4;       /* or orange */
         obj++;
     }
     for (; obj != last; obj++) obj->y = 0;

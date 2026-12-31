@@ -30,3 +30,5 @@ void sfx_turn(void) { noise(0x51, 0x42); }
 void sfx_boom(void) { noise(0xF5, 0x64); beep(1200, 0xC3, 0x2D); }
 void sfx_blast(void) { noise(0xC3, 0x55); }
 void sfx_won(void)  { beep(1849, 0xA4, 0x24); }
+void sfx_tick(void) { beep(1923, 0x41, 0x00); }
+void sfx_pop(void)  { noise(0x62, 0x46); }

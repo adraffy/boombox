@@ -44,9 +44,14 @@ static void place_sprites(const turn_picture_t *p) {
         obj->x = p->x[s];
         s = shown[i];
         obj->tile = s;
-        obj->prop = sprite_palette[s];
+        obj->prop = theme.sprite_palette[s];
+        if (state == STATE_WON) {       /* a star, which is wider */
+            obj->x--;
+            obj->prop = 0;
+        }
         obj++;
     }
+    if (state == STATE_WON) obj = place_badges(obj);
     for (; obj != last; obj++) obj->y = 0;
 }
 
@@ -54,22 +59,23 @@ static void place_sprites(const turn_picture_t *p) {
 static void make_turn_colours(uint8_t plan) {
     palette_color_t named[8];
     uint8_t i;
-    const uint16_t *from = turn_colour + plan * 36;
+    const uint16_t *from = turn_shades + theme_number * THEME_TURNS + plan * 36;
+    SWITCH_ROM(THEME_BANK);
     const uint8_t *side = turn_side + plan * 3;
     for (i = 0; i < 3; i++, from += 12) {
         uint8_t face = facing[side[i]] << 1;
         named[2 + i + i] = from[face];
         named[3 + i + i] = from[face + 1];
     }
-    named[0] = COLOUR_BACK;
-    named[1] = COLOUR_TEXT;
+    named[0] = theme.back;
+    named[1] = theme.text;
     tint(named, 8, glow);
     for (i = 0; i < TURN_COLOURS; i++) turn_colours[i] = named[turn_palettes[i]];
 }
 
 void play_turn(uint8_t which) {
     static turn_picture_t p;
-    uint8_t step, middle, plan;
+    uint8_t step, middle, plan, n;
 
     look_at_cells();
     for (step = 0; step < TURN_STEPS; step++) {
@@ -82,15 +88,17 @@ void play_turn(uint8_t which) {
         next_square = p.squares;
         next_attr = TURN_ATTRS;
         next_tile = middle ? 0 : 128;
-        build_squares(FIRST_PART);
+        n = p.count < FIRST_PART ? p.count : FIRST_PART;
+        build_squares(n);
         vsync();
-        send(1, middle ? (uint8_t *)0x8000 : (uint8_t *)0x8800, TURN_TILES, FIRST_PART);
+        send(1, middle ? (uint8_t *)0x8000 : (uint8_t *)0x8800, TURN_TILES, n);
         read_keys();
 
         if (middle) next_tile = SECOND_TILE;
-        build_squares(p.count - FIRST_PART);
-        vsync();
-        send(!middle, middle ? (uint8_t *)(0x8000 + SECOND_TILE * 16) : (uint8_t *)(0x8800 + FIRST_PART * 16), TURN_TILES, p.count - FIRST_PART);
+        n = p.count - n;
+        if (n) build_squares(n);        /* a small shape has none left */
+        vsync();                        /* but it should not turn any faster */
+        if (n) send(!middle, middle ? (uint8_t *)(0x8000 + SECOND_TILE * 16) : (uint8_t *)(0x8800 + FIRST_PART * 16), TURN_TILES, n);
         read_keys();
 
         screen = hidden_screen();

@@ -6,17 +6,20 @@ export const N = 4, W = 160, H = 144;
 
 export type Vec = number[];               // x, y, z
 export type Colour = number[];            // red, green, blue, 0 to 31
-export type Look = 'red' | 'embers' | 'won' | null;
+export type Look = 'red' | 'embers' | null;
 export type Picture = number | string;    // a key of PICTURES
 export type Pixel = [x: number, y: number, colour: string];
 export interface Sprite { x: number; y: number; pixels: Pixel[] }
 export interface CellLook { base: string; picture: Picture | null }
 export interface Backdrop { tiles: string[]; at: (tx: number, ty: number) => number }
-export interface Level {
-  name: string; back: string; mines: number; holes?: number;
+export interface Form {
+  name: string; mines: number; holes?: number;
+  odd?: boolean; // 3 blocks wide, so it turns about the middle of a block
   has: (x: number, y: number, z: number) => boolean;
   gone?: (u: number, v: number, side: number, x: number, y: number, z: number) => boolean;
 }
+export interface Theme { name: string; back: Colour; text: Colour; faces: Colour[]; covered: number[]; open: number[]; mono?: boolean }
+export interface Level { shape: number; theme: number; back: string; world: number; number: number; time: number } // number is 0 for a bonus level, and time is 0 when the clock counts up
 export interface Face { block: Vec; side: number; middle: Vec; size: number; dark?: boolean; order: number[] }
 export interface Step { slot: number; turns: number[] }
 export interface Pose {
@@ -31,41 +34,54 @@ export interface Board {
   exploding?: boolean; blink?: boolean; // blink is when the mines are white for a moment, before the burst
   burst?: number; // burst is which picture of the shape coming apart is on show, from 1, or 0 for none
   glow?: number;                       // how far the embers have dimmed: see tinted
-  mines?: number; back?: string;       // when they are not the level's own
+  mines?: number; back?: string; theme?: number; // when they are not the shape's usual ones
+  level?: number;                      // its place in LEVELS. Without one it is just a shape, picked in the debug menu
+  best?: number; isBest?: boolean; badges?: number[]; // for a win: the best time so far, whether this is it, and what is in BADGES for the levels of this world
   menu?: [string, string];             // the line of the debug menu that is on show
 }
-export interface Shot { bg: string[][]; sprites: Sprite[]; dropped: number; look: Look; glow?: number; heat?: number; faces?: number[]; names?: Record<string, Colour> }
+export interface Shot { bg: string[][]; sprites: Sprite[]; dropped: number; look: Look; glow?: number; heat?: number; faces?: number[]; names?: Record<string, Colour>; theme?: number }
 interface TurnSquare { tx: number; ty: number; slots: number[]; sides: number[]; pixels: number[] }
 interface TurnTile { cost: number; palette: number; names: string[] }
 export interface TurnPicture { squares: TurnSquare[]; spots: (number[] | null)[]; tables: TurnTile[][] }
-interface TurnPlan { order: (number | undefined)[]; light: number[][] }
+interface TurnPlan { order: (number | undefined)[]; light: (theme: number) => number[][] }
 type MapCell = { face: Face; p: number; q: number } | null;
 
 /* ---- Colours, 0 to 31 ---- */
 export const D = 'D'; // background and the lines between cells
 const INK: Record<string, Colour> = {
-  D: [2, 2, 6], in: [18, 4, 5], // in is the inside of the shape, when it comes apart
-  white: [31, 31, 31], yellow: [31, 31, 8],
-  n1: [17, 28, 31], n2: [13, 28, 10], n3: [31, 9, 9], n4: [26, 17, 31],
+  in: [18, 4, 5], // the inside of the shape, when it comes apart
+  white: [31, 31, 31], yellow: [31, 31, 8], star: [31, 27, 8],
+  n2: [13, 28, 10], n3: [31, 9, 9], n4: [26, 17, 31],
   n5: [31, 21, 8], n6: [9, 27, 23], n7: [31, 31, 31], n8: [21, 21, 23], n9: [31, 31, 31], idle: [19, 19, 21], // idle is the cursor on a hole, where there is nothing to do
 };
-// One colour per face of the cube. Faces next to each other never have similar colours; opposite ones may.
-const FACE_COLOURS = [
-  [17, 22, 31], // top: blue
-  [15, 27, 13], // left: green
-  [31, 22, 9],  // right: amber
-  [25, 16, 31], // bottom, opposite blue: violet
-  [27, 27, 27], // back left, opposite amber: silver
-  [10, 27, 27], // back right, opposite green: teal
+/* Each world has its own colours, and so does each bonus level. There is one for each face of the shape: top, left, right, and the
+ * ones behind them (under the top, behind the right, behind the left). Faces next to each other should never look alike.
+ * covered and open are how light those cells are on the top, the left and the right. The text is also the colour of the 1s.
+ * mono is for when everything is one colour: then so are the numbers, and flags are white. */
+const hex = (h: string): Colour => [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16) >> 3), one = (h: string) => ({ text: hex(h), faces: Array<Colour>(6).fill(hex(h)), covered: [1, 0.78, 0.5], open: [0.28, 0.2, 0.12], mono: true });
+const OPEN = [0.3, 0.21, 0.15];
+export const THEMES: Theme[] = [
+  { name: 'SKY', back: [2, 2, 6], text: [17, 28, 31], faces: [[17, 22, 31], [15, 27, 13], [31, 22, 9], [25, 16, 31], [27, 27, 27], [10, 27, 27]], covered: [1, 0.72, 0.5], open: OPEN }, // the title has these colours too
+  { name: 'ICE', back: [1, 3, 8], text: [29, 31, 31], faces: [[28, 31, 31], [12, 23, 31], [18, 24, 31], [7, 19, 29], [15, 30, 30], [21, 21, 31]], covered: [1, 0.85, 0.65], open: OPEN },
+  { name: 'SPOOKY', back: [3, 1, 5], text: [31, 20, 6], faces: [[31, 15, 2], [17, 8, 26], [13, 26, 6], [29, 27, 21], [10, 12, 24], [25, 10, 20]], covered: [1, 0.85, 0.62], open: OPEN },
+  { name: 'MIAMI', back: [5, 1, 9], text: [12, 31, 31], faces: [[5, 28, 31], [31, 7, 20], [31, 19, 8], [31, 26, 12], [17, 9, 31], [10, 13, 31]], covered: [1, 0.85, 0.72], open: OPEN },
+  { name: 'SPACE', back: [0, 0, 1], text: [26, 28, 31], faces: [[15, 17, 24], [9, 11, 22], [18, 12, 24], [20, 19, 18], [8, 17, 21], [21, 14, 17]], covered: [1, 0.85, 0.7], open: [0.2, 0.17, 0.14] },
+  { name: 'GREEN', back: hex('0f380f'), ...one('9bbc0f') },
+  { name: 'AMBER', back: hex('1c0c00'), ...one('ffb000') },
+  { name: 'ARCADE', back: [0, 0, 1], text: [31, 31, 31], faces: [[31, 30, 2], [5, 9, 31], [31, 21, 26], [31, 5, 3], [1, 29, 30], [31, 21, 9]], covered: [1, 0.95, 0.8], open: OPEN },
+  { name: 'CGA', back: [0, 0, 0], text: [31, 31, 31], faces: [[31, 31, 31], [10, 31, 31], [31, 10, 31], [21, 21, 21], [0, 21, 21], [21, 0, 21]], covered: [1, 1, 1], open: [0.25, 0.25, 0.25] },
 ];
-const COVERED_LIGHT = [1, 0.72, 0.5], OPEN_LIGHT = [0.3, 0.21, 0.15]; // as the top, left side and right side
-const lightOf = (colour: Colour, k: number) => colour.map((v, i) => Math.min(31, Math.round(v * k + INK.D[i] * (1 - k) * 0.6)));
-export const faceColour = (face: number, side: number, open: boolean) => lightOf(FACE_COLOURS[face], (open ? OPEN_LIGHT : COVERED_LIGHT)[side]);
+const lightOf = (theme: number, face: number, k: number) => THEMES[theme].faces[face].map((v, i) => Math.min(31, Math.round(v * k + THEMES[theme].back[i] * (1 - k) * 0.6)));
+export const faceColour = (face: number, side: number, open: boolean, theme = 0) => lightOf(theme, face, THEMES[theme][open ? 'open' : 'covered'][side]);
 // The real colour of a name like Ct (covered, top) depends on which faces are showing.
-export function colourOf(name: string, faces: number[] = []): Colour {
+export function colourOf(name: string, faces: number[] = [], theme = 0): Colour {
+  const { back, text, mono } = THEMES[theme];
+  if (name === D) return back;
+  if (name === 'n1' || (mono && (name === 'n2' || name === 'n3'))) return text;
+  if (mono && (name === 'yellow' || name === 'star')) return INK.white;
   if (INK[name]) return INK[name];
   const side = 'tlr'.indexOf(name[1]);
-  return faceColour(faces[side], side, name[0] === 'R');
+  return faceColour(faces[side], side, name[0] === 'R', theme);
 }
 // Every 8x8 background square has to use one of these. The hardware allows eight.
 export const BG_PALETTES = [
@@ -77,24 +93,21 @@ export const BG_PALETTES = [
 // The first colour of a sprite palette is see-through. 9 shares the palette of 7. The cursor uses the first one.
 export const SPRITE_PALETTES = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => (n === 1 ? [D, 'n1', 'yellow', D] : [D, `n${n}`, D, 'white']));
 
-/* ---- When a game is over ----
+/* ---- After a loss ----
  * The background goes red when you hit a mine. As the shape bursts, everything heats up to the colours of embers, a quarter of the
- * way with each picture, and it stays like that. After a win the background goes green. */
-export const RED_BACK = [9, 1, 4], EMBER_BACK = [3, 0, 1], WON_BACK = [1, 8, 5], EMBER_MINE = [31, 20, 6], EMBER_BLAST = [31, 9, 1];
+ * way with each picture, and it stays like that. It is the same in every world. */
+export const RED_BACK = [9, 1, 4], EMBER_BACK = [3, 0, 1], EMBER_MINE = [31, 20, 6], EMBER_BLAST = [31, 9, 1];
 export const GLOWS = 4; // the embers dim and brighten: 0 is the brightest
 export const EMBER_TEXT = [[31, 28, 8], [31, 22, 5], [31, 16, 3], [31, 9, 2]]; // and so does the text, but not the 1s on the shape
 export const TEXT_TOP = 16, TEXT_BOTTOM = 136; // the text is above the first line and from the second one down. No number on a shape is
 export const HEATS = 4; // how many steps it takes to get there
 export const ember = (light: number, glow: number): Colour => [Math.max(0, Math.min(31, light + 6 - glow)), Math.max(0, ((light * 6) >> 4) - 1 - (glow >> 1)), light >> 3];
-const isColour = (a: Colour, b: Colour) => a.every((v, i) => v === b[i]);
-export function tinted(colour: Colour, look: Look, glow = 0, heat = HEATS, isText = false): Colour {
-  if (!look || (look === 'won' && !isColour(colour, INK.D))) return colour;
-  if (look === 'won') return WON_BACK;
-  if (look === 'red') heat = 0;
-  const isBack = isColour(colour, INK.D), isMine = isColour(colour, INK.n3), isBlast = isColour(colour, INK.n8); // the explosion borrows the colour of the 8, so an 8 changes with it
-  const from = isBack ? RED_BACK : isBlast ? INK.n3 : colour;
-  if (!heat || isColour(colour, INK.white) || isColour(colour, INK.yellow)) return from;
-  const to = isText ? EMBER_TEXT[glow] : isBack ? EMBER_BACK : isMine ? EMBER_MINE : isBlast ? EMBER_BLAST : ember((colour[0] * 5 + colour[1] * 9 + colour[2] * 2) >> 4, glow);
+const STAY = ['white', 'yellow', 'n7', 'n9'];
+export function tinted(name: string, colour: Colour, look: Look, glow = 0, heat = HEATS): Colour {
+  if (!look) return colour;
+  const from = name === D ? RED_BACK : name === 'n8' ? INK.n3 : colour; // the explosion borrows the colour of the 8, so an 8 changes with it
+  if (!heat || look === 'red' || STAY.includes(name)) return from;
+  const to = name === 'text' ? EMBER_TEXT[glow] : name === D ? EMBER_BACK : name === 'n3' ? EMBER_MINE : name === 'n8' ? EMBER_BLAST : ember((colour[0] * 5 + colour[1] * 9 + colour[2] * 2) >> 4, /^[CR]/.test(name) ? glow : 0);
   return from.map((v, i) => (v * (HEATS - heat) + to[i] * heat) >> 2);
 }
 
@@ -140,11 +153,15 @@ const LEANING: (Record<Picture, string> | null)[] = [null, {
 export const artOf = (picture: Picture, side: number) => LEANING[side]?.[picture] || PICTURES[picture];
 PICTURES.boom = PICTURES.mine; // any more mines that went off with the first, in white
 PICTURES.blast = 'rrrrrr r#rr#r rr##rr r####r r####r rr##rr r#rr#r rrrrrr'; // the mine you hit, while the cube is turning
+// After a win there is a star in place of every flag. It is 8 wide, and s is its dark edge. It borrows the tile of the last picture.
+PICTURES.star = '...ss... ..s##s.. sss##sss s######s .s####s. .s####s. s##ss##s .ss..ss.';
 // And when it is still: the whole cell goes red, with this on it in white. 11 wide and 11 high.
 const BURST = '.....#..... .#...#...#. ..#.###.#.. ...#####... ..#######.. ########### ..#######.. ...#####... ..#.###.#.. .#...#...#. .....#.....'.split(' ');
 export const PICTURE_NAMES: Picture[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 'flag', 'mine', 'cross', 'dot', 'boom', 'blast']; // numbered from 1 in the game
-const INKS: Record<Picture, string> = { flag: 'n3', mine: 'n3', cross: 'n3', dot: 'n1', boom: 'white', blast: 'white' };
+const INKS: Record<Picture, string> = { flag: 'n3', mine: 'n3', cross: 'n3', dot: 'n1', boom: 'white', blast: 'white', star: 'star' };
 export const inkOf = (picture: Picture) => INKS[picture] || `n${picture}`;
+// The colour of a picture when it is a sprite.
+export const spriteInk = (picture: Picture, theme: number) => (!THEMES[theme].mono ? inkOf(picture) : picture === 'flag' ? 'n7' : +picture > 3 ? 'n2' : inkOf(picture));
 
 export const FONT: Record<string, string> = { // 5 wide, 7 high
   0: '.###. #...# #..## #.#.# ##..# #...# .###.', 1: '..#.. .##.. ..#.. ..#.. ..#.. ..#.. .###.',
@@ -162,7 +179,10 @@ export const FONT: Record<string, string> = { // 5 wide, 7 high
   M: '#...# ##.## #.#.# #.#.# #...# #...# #...#', O: '.###. #...# #...# #...# #...# #...# .###.',
   R: '####. #...# #...# ####. #.#.. #..#. #...#', S: '.#### #.... #.... .###. ....# ....# ####.',
   T: '##### ..#.. ..#.. ..#.. ..#.. ..#.. ..#..', V: '#...# #...# #...# #...# #...# .#.#. ..#..',
+  F: '##### #.... #.... ####. #.... #.... #....', X: '#...# #...# .#.#. ..#.. .#.#. #...# #...#', Y: '#...# #...# .#.#. ..#.. ..#.. ..#.. ..#..',
+  '-': '..... ..... ..... .###. ..... ..... .....', '>': '.#... .##.. .###. .#### .###. .##.. .#...',
 };
+export const LOST_ONLY = '%'; // only a lost game shows this, so its tile is one of those that come with the rays: see convert.ts
 
 /* ---- Backgrounds ----
  * What fills the squares round the shape. Each is a few 8x8 tiles, in the colours of the top of the shape: o is an open cell's,
@@ -207,36 +227,60 @@ export function rimSquare(pose: Pose, back: string, tx: number, ty: number): str
   });
 }
 
-/* ---- Levels ----
- * A level is a shape, a background, the number of mines, and the cells that are missing.
- * has(x, y, z) says which blocks of a 4x4x4 space the shape is made of. x runs down to the right of the screen,
- * y down to the left, z up. Every outside face of a block is a cell. To add a level, add a line here.
+/* ---- Shapes ----
+ * A shape has a number of mines, and some have cells that are missing.
+ * has(x, y, z) says which blocks of a 4x4x4 space it is made of. x runs down to the right of the screen,
+ * y down to the left, z up. Every outside face of a block is a cell. To add a shape, add a line here, and use it in WORLDS.
  * holes is how many cells are missing at random. gone(across, down, side, x, y, z) picks missing ones that are always the same:
  * across and down are 0 to 3 on that side of the cube. Sides are 0 top, 1 left, 2 right, and 3, 4 and 5 behind them. */
 const mid = (v: number) => v === 1 || v === 2, high = (v: number) => v > 1;
 const cube = () => true, corner = (x: number, y: number, z: number) => !(high(x) && high(y) && high(z)), stairs = (x: number, _y: number, z: number) => z <= 3 - x;
 const jack = (x: number, y: number, z: number) => [x, y, z].filter(mid).length >= 2;
-export const SHAPES: Level[] = [
-  { name: 'CUBE', back: 'stars', mines: 15, has: cube },
-  { name: 'HOLES', back: 'dots', mines: 13, holes: 14, has: cube },
-  { name: 'DIAMOND', back: 'checks', mines: 14, has: cube, gone: (u, v) => u === v && mid(u) },
-  { name: 'CHECKS', back: 'stars', mines: 13, has: cube, gone: (u, v) => (u + v) % 2 === 1 && mid(u) },
-  { name: 'STRIPES', back: 'arrows', mines: 13, has: cube, gone: (u, v) => (u === 1 && v > 0) || (u === 3 && v === 0) },
-  { name: 'WINDOW', back: 'checks', mines: 13, has: cube, gone: (u, v) => mid(u) && mid(v) },
-  { name: 'GATES', back: 'stripes', mines: 13, has: cube, gone: (u, v, side, x, y, z) => side % 3 !== 0 && z === 2 && !(side === 1 && mid(x)) && !(side === 4 && mid(y)) }, // a wall round the middle, with two ways through
-  { name: 'CORNER', back: 'stars', mines: 15, has: corner },
-  { name: 'CORNER+', back: 'dots', mines: 13, holes: 12, has: corner },
-  { name: 'STAIRS', back: 'checks', mines: 13, has: stairs },
-  { name: 'STAIRS+', back: 'arrows', mines: 12, holes: 10, has: stairs },
-  { name: 'JACK', back: 'arrows', mines: 8, has: jack },
-  { name: 'JACK+', back: 'dots', mines: 8, holes: 7, has: jack },
-  { name: 'TEMPLE', back: 'checks', mines: 13, has: (x, y, z) => z < 2 || (mid(x) && mid(y)) },
-  { name: 'CROSS', back: 'stars', mines: 14, has: (x, y) => mid(x) || mid(y) },
-  { name: 'TWIST', back: 'dots', mines: 15, has: (x, y, z) => corner(x, y, z) && (high(x) || high(y) || high(z)) },
-  { name: 'PEAK', back: 'stars', mines: 14, has: (x, y, z) => x + y + z <= 5 },
-  { name: 'MINI', back: 'none', mines: 3, has: (x, y, z) => mid(x) && mid(y) && mid(z) }, // only for the title screen, and always last
+export const SHAPES: Form[] = [
+  { name: 'CUBE', mines: 15, has: cube },
+  { name: 'HOLES', mines: 13, holes: 14, has: cube },
+  { name: 'DIAMOND', mines: 14, has: cube, gone: (u, v) => u === v && mid(u) },
+  { name: 'CHECKS', mines: 13, has: cube, gone: (u, v) => (u + v) % 2 === 1 && mid(u) },
+  { name: 'STRIPES', mines: 13, has: cube, gone: (u, v) => (u === 1 && v > 0) || (u === 3 && v === 0) },
+  { name: 'WINDOW', mines: 13, has: cube, gone: (u, v) => mid(u) && mid(v) },
+  { name: 'GATES', mines: 13, has: cube, gone: (u, v, side, x, y, z) => side % 3 !== 0 && z === 2 && !(side === 1 && mid(x)) && !(side === 4 && mid(y)) }, // a wall round the middle, with two ways through
+  { name: 'CORNER', mines: 15, has: corner },
+  { name: 'CORNER+', mines: 13, holes: 12, has: corner },
+  { name: 'STAIRS', mines: 13, has: stairs },
+  { name: 'STAIRS+', mines: 12, holes: 10, has: stairs },
+  { name: 'JACK', mines: 8, has: jack },
+  { name: 'JACK+', mines: 8, holes: 7, has: jack },
+  { name: 'TEMPLE', mines: 13, has: (x, y, z) => z < 2 || (mid(x) && mid(y)) },
+  { name: 'CROSS', mines: 14, has: (x, y) => mid(x) || mid(y) },
+  { name: 'TWIST', mines: 15, has: (x, y, z) => corner(x, y, z) && (high(x) || high(y) || high(z)) },
+  { name: 'PEAK', mines: 14, has: (x, y, z) => x + y + z <= 5 },
+  { name: 'THREE', mines: 8, odd: true, has: (x, y, z) => x < 3 && y < 3 && z < 3 },
+  { name: 'MINI', mines: 3, has: (x, y, z) => mid(x) && mid(y) && mid(z) }, // the title screen has this one too
 ];
-export const MINI = SHAPES.length - 1, LEVEL_COUNT = MINI; // how many levels there are to play
+export const MINI = SHAPES.length - 1;
+
+/* ---- Levels ----
+ * Each world has its own colours and background, and a clock that counts up. After it comes a bonus level, with colours that are
+ * not used anywhere else, and a clock that counts down from time. You get one go at that. convert.ts stops if a background needs too many tiles round a shape. */
+interface World { theme: string; back: string; shapes: string[]; bonus?: { theme: string; back: string; shape: string; time: number } }
+const WORLD_LIST: World[] = [
+  { theme: 'SKY', back: 'dots', shapes: ['MINI', 'THREE', 'CUBE', 'CROSS'], bonus: { theme: 'GREEN', back: 'dots', shape: 'HOLES', time: 180 } },
+  { theme: 'ICE', back: 'checks', shapes: ['CORNER', 'TWIST', 'TEMPLE'], bonus: { theme: 'AMBER', back: 'dots', shape: 'JACK', time: 90 } },
+  { theme: 'SPOOKY', back: 'stripes', shapes: ['HOLES', 'DIAMOND', 'CHECKS', 'WINDOW'], bonus: { theme: 'ARCADE', back: 'dots', shape: 'CROSS', time: 150 } },
+  { theme: 'MIAMI', back: 'arrows', shapes: ['STAIRS', 'JACK', 'STAIRS+', 'PEAK'], bonus: { theme: 'CGA', back: 'checks', shape: 'CUBE', time: 180 } },
+  { theme: 'SPACE', back: 'stars', shapes: ['CORNER+', 'JACK+', 'STRIPES', 'GATES'] },
+];
+export const WORLDS = WORLD_LIST.length;
+const placeIn = (list: { name: string }[], name: string) => { const i = list.findIndex((s) => s.name === name); if (i < 0) throw new Error(`there is no ${name}`); return i; };
+export const LEVELS = WORLD_LIST.flatMap(({ theme, back, shapes, bonus }, world): Level[] => [
+  ...shapes.map((name, i) => ({ shape: placeIn(SHAPES, name), theme: placeIn(THEMES, theme), back, world, number: i + 1, time: 0 })),
+  ...(bonus ? [{ shape: placeIn(SHAPES, bonus.shape), theme: placeIn(THEMES, bonus.theme), back: bonus.back, world, number: 0, time: bonus.time }] : []),
+]);
+export const usual = (shape: number) => LEVELS.find((l) => l.number && l.shape === shape)!; // the level that a shape belongs to
+export const labelOf = ({ world, number }: Level) => (number ? `${world + 1}-${number}` : 'BONUS');
+// After a win, the top of the screen has a square for each level of the world and a star for its bonus level: not solved yet, then solved.
+export const BADGES: [ink: string, art: string][] = [['n8', '........ ........ #####... #...#... #...#... #...#... #####...'], ['star', '........ ........ #####... #####... #####... #####... #####...'],
+  ...['n8', 'star'].map((ink): [string, string] => [ink, '...##... ...##... ######## .######. ..####.. .######. .##..##.'])];
 export const CELLS = 96, NEAR = 10; // the most cells a shape has, and the most that touch one cell
 export const NORMALS = [[0, 0, 1], [0, 1, 0], [1, 0, 0], [0, 0, -1], [-1, 0, 0], [0, -1, 0]]; // top, left, right, and what is behind them
 export const add = (p: Vec, q: Vec, k = 1): Vec => p.map((v, i) => v + q[i] * k + 0), sum = (p: Vec) => p[0] + p[1] + p[2];
@@ -338,9 +382,10 @@ function makePose(blocks: Vec[]): Pose {
 
 const SHAPE_CACHE = new Map<string, Shape>(), BY_NUMBER: Shape[] = [];
 export const shapeOf = (number: number): Shape => (BY_NUMBER[number] ??= makeShape(number));
+const middleOf = (number: number) => (SHAPES[number].odd ? 1 : (N - 1) / 2);
 function madeOf(number: number): Vec[] {
   const { has } = SHAPES[number], blocks: Vec[] = [];
-  for (let i = 0; i < N ** 3; i++) { const p = [i % N, ((i / N) | 0) % N, (i / N / N) | 0]; if (has(p[0], p[1], p[2])) blocks.push(p.map((v) => v - (N - 1) / 2)); }
+  for (let i = 0; i < N ** 3; i++) { const p = [i % N, ((i / N) | 0) % N, (i / N / N) | 0]; if (has(p[0], p[1], p[2])) blocks.push(p.map((v) => v - middleOf(number))); }
   return blocks;
 }
 export const sameShape = (a: number, b: number) => madeOf(a).join(';') === madeOf(b).join(';'); // levels can share one
@@ -400,7 +445,11 @@ function onesFit(pose: Pose, slot: number) {
   return true;
 }
 export const fitsOnes = (pose: Pose) => (pose.ones ||= pose.faces.slice(0, pose.full).map((_, s) => onesFit(pose, s)));
-export const fitsBackground = (pose: Pose, slot: number, picture: Picture) => (inkOf(picture) === 'n1' && fitsOnes(pose)[slot]) || (inkOf(picture) === 'n3' && pose.faces[slot].side === 1);
+export function fitsBackground(pose: Pose, slot: number, picture: Picture, mono = false) {
+  const ink = inkOf(picture), { side } = pose.faces[slot];
+  if (mono && (picture === 'flag' || (side && +picture))) return picture !== 'flag'; // every number is the colour of ones, and flags are white
+  return (ink === 'n1' && fitsOnes(pose)[slot]) || (ink === 'n3' && side === 1);
+}
 export const canOverflow = (pose: Pose, slot: number) => pose.faces[slot].side > 0; // if sprites run out, these go in the background in the colour of ones
 
 /* The background's colour at a pixel. lookOf(slot) says how a slot looks: base is 'covered', 'lit', 'open' or 'hole',
@@ -427,9 +476,9 @@ export function background(pose: Pose, x: number, y: number, lookOf: (slot: numb
   return `C${'tlr'[side]}`;
 }
 
-export function spritePicture(pose: Pose, slot: number, picture: Picture): Sprite {
+export function spritePicture(pose: Pose, slot: number, picture: Picture, theme = 0): Sprite {
   const { side } = pose.faces[slot], pole = side === 2 ? 'white' : D, [x, y] = pictureAt(pose, slot);
-  return { x, y, pixels: artOf(picture, side).split(' ').flatMap((row, v) => [...row].flatMap((c, u): Pixel[] => (c === '.' ? [] : [[u, v, c === 'o' ? pole : c === 's' ? D : inkOf(picture)]]))) };
+  return { x: x - +(picture === 'star'), y, pixels: artOf(picture, side).split(' ').flatMap((row, v) => [...row].flatMap((c, u): Pixel[] => (c === '.' ? [] : [[u, v, c === 'o' ? pole : c === 's' ? D : spriteInk(picture, theme)]]))) };
 }
 // The mine you hit. These cover the cell, so they work on any side.
 export function blastSprites(pose: Pose, slot: number): Sprite[] {
@@ -474,7 +523,7 @@ export function cursorSprites(pose: Pose, slot: number): Sprite[] {
 
 // The word after the number of cells you cannot see. Small, because in the big letters it would cover the shape.
 export const HIDDEN = ['#..#.#.###..###..####.#..#', '#..#.#.#..#.#..#.#....##.#', '####.#.#..#.#..#.###..#.##', '#..#.#.#..#.#..#.#....#..#', '#..#.#.###..###..####.#..#'];
-// And the word after how much you had cleared when you hit a mine.
+// And the word after how much you had cleared when you hit a mine. Its tiles come with the rays.
 export const CLEAR = ['.###.#....####..##..###.', '#....#....#....#..#.#..#', '#....#....###..####.###.', '#....#....#....#..#.#.#.', '.###.####.####.#..#.#..#'];
 export const HIDDEN_AT = { col: 3, x: 2, y: 2 }; // its column on the bottom line, and where it starts in that square. CLEAR is a column on, or not
 
@@ -484,14 +533,16 @@ export const HIDDEN_AT = { col: 3, x: 2, y: 2 }; // its column on the bottom lin
  * blown is the mine you hit. cursor is a slot. */
 export const [READY, PLAY, WON, LOST] = [0, 1, 2, 3];
 export const [COVERED, FLAGGED, OPENED, HOLE] = [0, 1, 2, 3];
-const lookOf = ({ state, exploding }: Board): Look => (state === WON ? 'won' : state !== LOST ? null : exploding ? 'red' : 'embers'); // see tinted
-const backOf = (board: Board) => { const { back } = SHAPES[board.shape]; return back === 'none' ? back : lookOf(board) === 'embers' ? RAYS : board.back || back; };
+const lookOf = ({ state, exploding }: Board): Look => (state !== LOST ? null : exploding ? 'red' : 'embers'); // see tinted
+const backOf = (board: Board) => (board.back === 'none' ? 'none' : lookOf(board) === 'embers' ? RAYS : board.back || usual(board.shape).back);
+const levelOf = ({ level }: Board) => (level === undefined ? undefined : LEVELS[level]);
 const minesOf = ({ shape, mines }: Board) => mines ?? SHAPES[shape].mines;
 export const poseOf = (board: Pick<Board, 'shape' | 'pose'>) => shapeOf(board.shape).poses[board.pose];
 
 // What a cell shows. isClose means it is next to the cursor, or under it.
 export function contents({ state, mark, mine, count, nearOnly, blown, blink }: Board, id: number, isClose: boolean): CellLook {
   if (mark[id] === HOLE) return { base: 'hole', picture: null };
+  if (state === WON) return { base: 'covered', picture: mine[id] ? 'star' : null }; // the colours come back, and the flags are stars
   if (mark[id] === OPENED) return { base: 'open', picture: mine[id] ? (id === blown ? 'blast' : 'boom') : count[id] && nearOnly && state <= PLAY && !isClose ? 'dot' : count[id] || null };
   if (mark[id] === FLAGGED) return { base: 'covered', picture: state === LOST && !mine[id] ? 'cross' : 'flag' };
   return state === LOST && mine[id] ? { base: 'open', picture: blink ? 'boom' : 'mine' } : { base: 'covered', picture: null };
@@ -522,13 +573,29 @@ function writeTop(bg: string[][], board: Board, flag = 'n3') {
   clearSquare(bg, 1, 1);
   PICTURES.flag.split(' ').forEach((r, y) => [...r].forEach((c, x) => { if (c === 'o' || c === '#') bg[8 + y][9 + x] = c === 'o' ? 'Cl' : flag; }));
   writeText(bg, minesOf(board) - mark.filter((m) => m === FLAGGED).length, 2, 1);
-  writeText(bg, String(seconds).padStart(3, '0'), 16, 1);
+  writeText(bg, pad(seconds), 16, 1);
+  const level = levelOf(board), label = level && labelOf(level);
+  if (label && board.state !== WON) writeText(bg, label, label.length < 5 ? 8 : 7, 1);
+  else if (label) for (let i = 0; i < 6; i++) clearSquare(bg, 7 + i, 1); // for the badges
+}
+export const badgeSprites = (badges: number[]): Sprite[] => badges.map((n, i) => ({ x: W / 2 - badges.length * 4 + i * 8, y: 8, pixels: BADGES[n][1].split(' ').flatMap((r, y) => [...r].flatMap((c, x): Pixel[] => (c === '#' ? [[x, y, BADGES[n][0]]] : []))) }));
+const pad = (n: number) => String(n).padStart(3, '0');
+// What START does, at the end of the bottom line.
+function writeNext(bg: string[][], board: Board) {
+  const level = levelOf(board), s = !level || (board.state === LOST && level.number) ? '' : level.number ? 'NEXT>' : `WORLD ${level.world + 2}>`;
+  if (s) writeText(bg, s, 19 - s.length, 17); else writeText(bg, 'START', 14, 17);
+}
+function writeWon(bg: string[][], board: Board) {
+  const level = levelOf(board);
+  writeText(bg, !level ? 'SOLVED' : level.time ? `${board.seconds} LEFT` : `BEST ${pad(board.best!)}`, 1, 17);
+  writeNext(bg, board);
 }
 function writeLost(bg: string[][], board: Board) {
+  if (board.exploding && !board.burst) return; // not until the shape bursts
   const percent = `${cleared(board)}%`;
-  writeText(bg, percent, 1, 17);
-  writeSmall(bg, CLEAR, 1 + percent.length);
-  writeText(bg, 'START', 14, 17);
+  if (levelOf(board)?.time && !board.seconds) writeText(bg, 'TIME UP', 1, 17);
+  else { writeText(bg, percent, 1, 17); writeSmall(bg, CLEAR, 1 + percent.length); }
+  writeNext(bg, board);
 }
 // The hardware shows only the first ten sprites on a line.
 export function dropCrowded(sprites: Sprite[]) {
@@ -554,9 +621,13 @@ function behindOf(pose: Pose, back: string): string[][] {
 export const ICONS: [col: number, art: string][] = [[1, '..#.. .###. ##### ..... ##### .###. ..#..'], [9, '...#. ..##. .###. ####. .###. ..##. ...#.'], [17, '.#... .##.. .###. .#### .###. .##.. .#...']];
 export const iconSprite = ([col, art]: [number, string]): Sprite => ({ x: col * 8, y: 17 * 8, pixels: art.split(' ').flatMap((r, y) => [...r].flatMap((c, x): Pixel[] => (c === '#' ? [[x + 1, y, 'n1']] : []))) });
 
+const themeOf = (board: Board) => board.theme ?? usual(board.shape).theme;
+// The text is gold when the time is a new best.
+const wonNames = (board: Board): Record<string, Colour> | undefined => (board.state === WON && board.isBest ? { text: colourOf('star', [], themeOf(board)) } : undefined);
+
 export function draw(board: Board): Shot {
   if (board.burst) return drawBurst(board);
-  const { state, view, mark, cursor, blown, facing } = board, pose = poseOf(board), { near } = shapeOf(board.shape);
+  const { state, view, mark, cursor, blown, facing } = board, pose = poseOf(board), { near } = shapeOf(board.shape), theme = themeOf(board), { mono } = THEMES[theme];
   const here = view[cursor], close = new Set([here, ...near[here]]), over = state === WON || state === LOST;
   // The cursor comes first, so it is in front. After a loss it stays on the mine you hit, and the explosion is next.
   const hit = state === LOST ? view.indexOf(blown) : -1, looks: CellLook[] = [];
@@ -566,24 +637,25 @@ export function draw(board: Board): Shot {
     let { base, picture } = contents(board, view[s], close.has(view[s]));
     if (base === 'covered' && !picture && !over && s !== cursor && close.has(view[s])) base = 'lit';
     if (picture === 'blast' || s >= pose.full) picture = null; // no room for a picture on a cell that is partly covered
-    const fits = picture && fitsBackground(pose, s, picture);
-    if (picture && !fits && sprites.length < 40) { sprites.push(spritePicture(pose, s, picture)); picture = null; }
+    const fits = picture && fitsBackground(pose, s, picture, mono);
+    if (picture && !fits && sprites.length < 40) { sprites.push(spritePicture(pose, s, picture, theme)); picture = null; }
     else if (picture && !fits && !canOverflow(pose, s)) throw new Error(`ran out of sprites at slot ${s}`);
     looks.push({ base, picture });
   }
   const lookAt = (s: number) => looks[s], bg = behindOf(pose, backOf(board)).map((row, y) => row.map((c, x) => c || background(pose, x, y, lookAt)));
   writeTop(bg, board);
   const inView = new Set(view.slice(0, pose.full)), behind = near[here].filter((c) => mark[c] !== HOLE && !inView.has(c)).length;
-  if (board.menu) { writeText(bg, `*${board.menu[0]}`, 1, 17); writeText(bg, `<${board.menu[1]}`, 9, 17); writeText(bg, '>', 17, 17); sprites.push(...ICONS.map(iconSprite)); }
-  else if (state === WON) writeText(bg, 'SOLVED', 1, 17);
+  if (board.menu) { writeText(bg, ` ${board.menu[0]}`, 1, 17); writeText(bg, ` ${board.menu[1]}`, 9, 17); writeText(bg, ' ', 17, 17); sprites.push(...ICONS.map(iconSprite)); }
+  else if (state === WON) writeWon(bg, board);
   else if (state === LOST) writeLost(bg, board);
   else if (state === READY) writeText(bg, SHAPES[board.shape].name, 1, 17);
   else if (behind) {
     writeText(bg, `+${behind}`, 1, 17);
     writeSmall(bg, HIDDEN, HIDDEN_AT.col);
   }
-  if (!board.menu && (state === READY || state === WON)) writeText(bg, 'START', 14, 17);
-  return { bg, ...dropCrowded(sprites), faces: facing.slice(0, 3), look: lookOf(board), glow: board.glow, names: isIdle ? { yellow: INK.idle } : undefined };
+  if (!board.menu && state === READY) writeText(bg, 'START', 14, 17);
+  if (state === WON && board.badges) sprites.push(...badgeSprites(board.badges));
+  return { bg, ...dropCrowded(sprites), faces: facing.slice(0, 3), look: lookOf(board), glow: board.glow, theme, names: isIdle ? { yellow: INK.idle } : wonNames(board) };
 }
 
 /* ---- The burst ----
@@ -645,7 +717,7 @@ function drawBurst(board: Board): Shot {
   const blocks = blocksOf(pose).map((block) => { const d = add(block, from, -1), to = block.map((v, i) => v + Math.sign(d[i]) * spread[Math.abs(d[i])]); return { block, to, ring: Math.max(...d.map(Math.abs)) }; });
   const looks = view.map((id) => contents(board, id, false)), { grid, slots, thing } = inHalves(pose, blocks, looks);
   const bg: string[][] = Array.from({ length: H }, () => Array(W).fill(D));
-  writeBack(bg, board.back || SHAPES[board.shape].back, (_, ty) => ty < 2, { ...BACK_INK, '+': D, o: D }); // the top keeps its background, but only the stars show
+  writeBack(bg, board.back || usual(board.shape).back, (_, ty) => ty < 2, { ...BACK_INK, '+': D, o: D }); // the top keeps its background, but only the stars show
   for (let ty = 2; ty < H / 8; ty++) for (let tx = 0; tx < W / 8; tx++) writeSquare(bg, tx, ty, burstSquare(kindOf(tx, ty), grid.get(halfAt(tx, ty, true)) || 0, grid.get(halfAt(tx, ty, false)) || 0));
   writeTop(bg, board, 'in');
   writeLost(bg, board);
@@ -655,7 +727,7 @@ function drawBurst(board: Board): Shot {
     if (slot === undefined || slot >= pose.full || looks[slot].picture !== 'mine') return;
     const [x, y] = onScreen(to), [was, wasY] = onScreen(block), [c, r, upper] = [[1, 0, false], [0, 2, true], [3, 2, false]][side] as [number, number, boolean], tx = x / 8 - 2 + c, ty = y / 8 - 2 + r;
     if (tx < 0 || tx > 19 || ty < 2 || ty > 16 || grid.get(halfAt(tx, ty, upper)) !== thing(slot, side)) return;
-    const picture = spritePicture(pose, slot, step < BURST_OUT && ring === burst ? 'boom' : 'mine');
+    const picture = spritePicture(pose, slot, step < BURST_OUT && ring === burst ? 'boom' : 'mine', themeOf(board));
     sprites.push({ ...picture, x: picture.x + x - was, y: picture.y + y - wasY });
   });
   const [mx, my] = onScreen(from), dot = PICTURES.dot.split(' ').flatMap((row, v) => [...row].flatMap((c, u) => (c === '#' ? [[u, v]] : [])));
@@ -663,14 +735,14 @@ function drawBurst(board: Board): Shot {
     const x = mx - 3 + dx * burst!, y = my - 4 + dy * burst!;
     if (x >= 0 && x <= W - 8 && y >= 16 && y <= 128) sprites.push({ x, y, pixels: dot.map(([u, v]) => [u, v, i & 1 ? 'n7' : 'n5']) });
   });
-  return { bg, ...dropCrowded(sprites.slice(0, 40)), faces: facing.slice(0, 3), look: 'embers', heat: Math.min(HEATS, burst!) };
+  return { bg, ...dropCrowded(sprites.slice(0, 40)), faces: facing.slice(0, 3), look: 'embers', heat: Math.min(HEATS, burst!), theme: themeOf(board) };
 }
 
 /* ---- Part way through a turn ----
  * There are three pictures in between, and they show which cells are open. A hole looks open. Turning back is the same
  * three backwards, so only SPIN_LEFT, TIP_UP and ROLL_UP are drawn. The slots are those from before the turn. */
 export const TURN_STEPS = 3;
-const SLIVER = 7; // pixels
+const SLIVER = 9; // pixels. Fewer would look a little better, and take much more of the cartridge: 7 adds 7 banks
 const TURN_SIZE = 0.94; // it shrinks a little, so the corners stay on the screen and there are fewer squares to send
 const FORWARD: ((c: number, s: number) => (p: Vec) => Vec)[] = [
   (c, s) => ([x, y, z]) => [x * c - y * s, x * s + y * c, z], // SPIN_LEFT
@@ -753,15 +825,15 @@ export function turnPlan(axis: number, step: number): TurnPlan {
     const wrong = (order: (number | undefined)[]) => squares.reduce((t, sq) => { for (let n = 0; n < 1 << sq.slots.length; n++) t += squareTile(sq, n, order).cost; return t; }, 0);
     const order = steady.map((o) => ({ o, w: wrong(o) })).sort((p, q) => p.w - q.w)[0].o;
     // The light slides from where a side was to where it is going.
-    const light = order.map((side) => {
+    const light = (theme: number) => order.map((side) => {
       if (side === undefined) return [0, 0];
       const inView = (i: number) => (i < 3 ? i : null), from = inView(side), to = inView(TURN_FACES[axis * 2].indexOf(side)), t = step / (TURN_STEPS + 1);
-      return [COVERED_LIGHT, OPEN_LIGHT].map((l) => l[(from ?? to)!] * (1 - t) + l[(to ?? from)!] * t);
+      return [THEMES[theme].covered, THEMES[theme].open].map((l) => l[(from ?? to)!] * (1 - t) + l[(to ?? from)!] * t);
     });
     return { order, light };
   })();
 }
-export const turnColour = ({ light }: TurnPlan, i: number, face: number, open: boolean) => lightOf(FACE_COLOURS[face], light[i][open ? 1 : 0]);
+export const turnColour = ({ light }: TurnPlan, i: number, face: number, open: boolean, theme = 0) => lightOf(theme, face, light(theme)[i][open ? 1 : 0]);
 
 export function turnPicture(pose: Pose, axis: number, step: number): TurnPicture {
   pose.pictures ||= [];
@@ -777,14 +849,10 @@ export function turned<B extends Pick<Board, 'shape' | 'pose' | 'view' | 'facing
   return { ...board, pose: pose.next[turn], view: pose.from[turn].map((s) => board.view[s]), facing: TURN_FACES[turn].map((side) => board.facing[side]) };
 }
 
-// Every way to hold a cube, as the face on each side: the first is how a game starts.
-export const WAYS = [[0, 1, 2, 3, 4, 5]];
-for (const way of WAYS) for (const sides of TURN_FACES) { const to = sides.map((side) => way[side]); if (!WAYS.some((w) => w.join() === to.join())) WAYS.push(to); }
-
 /* The screen at step 0, 1 or 2 of a turn. board is as it was before the turn. */
 export function drawTurn(board: Board, turn: number, step: number): Shot {
   const back = turn & 1, axis = turn >> 1, at = back ? turned(board, turn) : board, number = back ? TURN_STEPS - step : step + 1;
-  const picture = turnPicture(poseOf(at), axis, number), plan = turnPlan(axis, number), looks = at.view.map((id) => contents(at, id, false));
+  const picture = turnPicture(poseOf(at), axis, number), plan = turnPlan(axis, number), theme = themeOf(board), looks = at.view.map((id) => contents(at, id, false));
   const bg: string[][] = Array.from({ length: H }, () => Array(W).fill(D)), sprites: Sprite[] = [];
   writeBack(bg, backOf(board), (tx, ty) => !picture.squares.some((q) => q.tx === tx && q.ty === ty), { '.': D, '+': 'C0', o: 'R0', '#': 'n1' });
   writeTop(bg, board);
@@ -796,20 +864,20 @@ export function drawTurn(board: Board, turn: number, step: number): Shot {
     const spot = picture.spots[s];
     if (!name || !spot || sprites.length === 40) return;
     const [x, y] = spot;
-    sprites.push({ x, y, pixels: PICTURES[name].split(' ').flatMap((row, v) => [...row].flatMap((c, u): Pixel[] => (c === '.' ? [] : [[u, v, c === 'o' || c === 's' ? D : c === 'r' ? 'n8' : inkOf(name)]]))) });
+    sprites.push({ x: x - +(name === 'star'), y, pixels: PICTURES[name].split(' ').flatMap((row, v) => [...row].flatMap((c, u): Pixel[] => (c === '.' ? [] : [[u, v, c === 'o' || c === 's' ? D : c === 'r' ? 'n8' : spriteInk(name, theme)]]))) });
   });
-  const names: Record<string, Colour> = { Cl: faceColour(board.facing[1], 1, false) };
-  plan.order.forEach((side, i) => { if (side !== undefined) for (const open of [false, true]) names[`${open ? 'R' : 'C'}${i}`] = turnColour(plan, i, at.facing[side], open); });
-  return { bg, ...dropCrowded(sprites), names, look: lookOf(board), glow: board.glow };
+  if (board.state === WON && board.badges) sprites.push(...badgeSprites(board.badges));
+  const names: Record<string, Colour> = { Cl: faceColour(board.facing[1], 1, false, theme), ...wonNames(board) };
+  plan.order.forEach((side, i) => { if (side !== undefined) for (const open of [false, true]) names[`${open ? 'R' : 'C'}${i}`] = turnColour(plan, i, at.facing[side], open, theme); });
+  return { bg, ...dropCrowded(sprites), names, look: lookOf(board), glow: board.glow, theme };
 }
 
 // The colour of every pixel, as [r, g, b] from 0 to 31.
-export function flatten({ bg, sprites, faces, names, look, glow, heat }: Omit<Shot, 'dropped'>): Colour[] {
+export function flatten({ bg, sprites, faces, names, look, glow, heat, theme }: Omit<Shot, 'dropped'>): Colour[] {
   const px = bg.map((r, y) => r.map((c) => (c === 'n1' && (y < TEXT_TOP || y >= TEXT_BOTTOM) ? 'text' : c)));
   for (const s of [...sprites].reverse()) for (const [x, y, c] of s.pixels) if (px[s.y + y] && s.x + x >= 0 && s.x + x < W) px[s.y + y][s.x + x] = c;
   const colours: Record<string, Colour> = {};
-  // Only the shape, the rays and the text dim.
-  return px.flat().map((c) => (colours[c] ||= tinted(names?.[c === 'text' ? 'n1' : c] || colourOf(c === 'text' ? 'n1' : c, faces), look, /^([CR]|text)/.test(c) ? glow : 0, heat, c === 'text')));
+  return px.flat().map((c) => (colours[c] ||= tinted(c, names?.[c] || colourOf(c === 'text' ? 'n1' : c, faces, theme), look, glow, heat)));
 }
 
 /* ---- A part-played board, for pictures and tests ----

@@ -138,7 +138,7 @@ function sceneOf(shot: Shot, frames: number, whole: boolean, isCube: (tx: number
   const covers = new Set<string>();
   for (let ty = 0; ty < TEXT_ROW; ty++) for (let tx = 0; tx < 20; tx++) if (isCube(tx, ty + LIFT / 8) && !hasLetter(tx, ty)) covers.add(keyOf(tx, ty));
   const inks = shot.names, names = { ...inks, in: POP_INSIDE, dark: model.colourOf(D), n8: model.colourOf('n3') };
-  const sprites = shot.sprites.map((s) => ({ x: s.x, y: s.y - LIFT, pixels: s.pixels.map(([x, y, c]): Pixel => [x, y, c === D ? 'dark' : c]) }));
+  const sprites = shot.sprites.map((s) => ({ x: s.x, y: s.y - LIFT, pixels: s.pixels.map(([x, y, c]): Pixel => [x, y, c === D ? 'dark' : c === 'star' ? 'yellow' : c]) })); // the cursor's yellow, since both use the same palette
   return { shot: { ...shot, sprites, names, look: null, glow: 0 }, covers, whole, frames };
 }
 const still = (board: Board, frames: number) => sceneOf(model.draw(board), frames, true, (tx, ty) => model.hasCells(poseOf(board), tx, ty));
@@ -166,7 +166,7 @@ function choose({ mark, count, mine }: Board, near: number[][], lose: boolean) {
   return { cell: mark.findIndex((v, i) => v === COVERED && mine[i] === lose), flag: false };
 }
 function game(seed: number, lose: boolean) {
-  const { near } = shapeOf(MINI), start: Board = { ...model.play(seed, 0, MINI), cursor: 0, state: PLAY, nearOnly: false, blown: 255 };
+  const { near } = shapeOf(MINI), start: Board = { ...model.play(seed, 0, MINI), back: 'none', cursor: 0, state: PLAY, nearOnly: false, blown: 255 };
   const scenes = [still({ ...start, mark: start.mark.map(() => COVERED) }, 42), still(start, 42)];
   let board = start, moves = 0, turns = 0;
   for (; board.state === PLAY && moves < 40; moves++) {

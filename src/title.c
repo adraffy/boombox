@@ -90,6 +90,7 @@ uint8_t show_title(void) {
 
     title_floor = title_ray = title_tone = title_scene = rays_waiting = band = half = 0;
     title_press = 1;
+    set_sprite_data(PIC_STAR - 1, 1, last_picture + 16);
     vsync();                            /* none of these wait if the screen is off */
     LCDC_REG &= ~LCDCF_OBJON;
     set_bkg_palette(0, 8, dark);
@@ -117,7 +118,7 @@ uint8_t show_title(void) {
     set_colours();
     vsync();
     set_bkg_palette(0, 8, colours);
-    memcpy(sprite_now, sprite_colours, sizeof(sprite_now));
+    memcpy(sprite_now, theme.sprites, sizeof(sprite_now));
     sprite_now[RED_SPRITE * 4 + 1] = COLOUR_RED;
     set_sprite_palette(0, 8, sprite_now);
     disable_interrupts();
