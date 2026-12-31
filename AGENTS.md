@@ -44,12 +44,13 @@ tools/player/      the emulator, and a page to play in a browser. Not ours: see 
 - A **pose** is a way a shape can stand. The cube has one and the stairs have twelve. A **slot** is a place in a pose, and `view[slot]` is the cell there. Turning changes the pose and the view, never the cells.
 - `draw()` in `model.mjs` says what every pixel should be, and the tests compare the emulator's screen with it. A change to how the game looks has to be made in both `model.mjs` and `src/`.
 - Turning shows three ready-made pictures. Turning back plays them the other way round.
+- Backgrounds are in `BACKDROPS`: up to four tiles and a rule for where they go. They use the colours of the top of the shape, so they change when it turns.
 - To add a level, add a line to `SHAPES`. Shapes have to fit in 4x4x4 blocks and have at most 96 cells. No count can reach 10, because there is no picture for it.
 
 ## Limits to watch
 
 - Each 8x8 square has four colours, from one of eight background palettes. All eight are used. `convert.mjs` stops if a square doesn't fit one.
-- Tiles are nearly full: 26 more for shapes and text together. `convert.mjs` stops with "too many tiles".
+- Tiles are full. The squares round a shape, where the background meets it, take turns in the last 20 places: each pose sends its own when the shape stops there. `convert.mjs` stops with "too many tiles" and says how many each part needs. Stars and dots need the fewest.
 - 40 sprites, and only ten on a line. Whatever matters most goes first.
 - All code has to be in the first 16 KB, since the rest is swapped in and out. `addbanks.mjs` checks.
 - A drawing may take two frames at most, and a turn 15. The tests check both.

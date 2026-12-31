@@ -18,12 +18,12 @@ That erases what is on the cartridge. Add `--try` to play it without writing any
 
 | Button | What it does |
 |---|---|
-| D-pad | Moves the cursor. Walking off an edge turns the box |
-| A | Opens a cell. On a number with enough flags round it, opens the rest |
-| B | Puts up a flag, or takes it down |
-| B + D-pad | Turns the box |
-| Select | Shows only the numbers next to the cursor |
-| Start | Next level, before the first cell. With B, the one before. After a win or a loss, deals again |
+| <img src="images/buttons/dpad.png" alt="D-pad" height="24"> | Moves the cursor. Walking off an edge turns the box |
+| <img src="images/buttons/a.png" alt="A" height="24"> | Opens a cell. On a number with enough flags round it, opens the rest |
+| <img src="images/buttons/b.png" alt="B" height="24"> | Puts up a flag, or takes it down |
+| <img src="images/buttons/b.png" alt="B" height="24"> + <img src="images/buttons/dpad.png" alt="D-pad" height="24"> | Turns the box |
+| <img src="images/buttons/select.png" alt="Select" height="24"> | Shows only the numbers next to the cursor |
+| <img src="images/buttons/start.png" alt="Start" height="24"> | Next level, before the first cell. With <img src="images/buttons/b.png" alt="B" height="24">, the one before. After a win or a loss, deals again |
 
 The first cell is always safe. Numbers count mines round the corner too, and `+2 HIDDEN` means two of the cells touching the cursor's are out of sight. Cells that look like dents are holes, and don't count.
 
