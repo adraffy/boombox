@@ -1,0 +1,55 @@
+# AGENTS.md
+
+Notes for coding agents working on Boombox. User-facing docs are in [README.md](README.md).
+
+Boombox is minesweeper on the outside of shapes made of blocks, for the Game Boy Color. It is C and a little assembly, built with GBDK. The shapes, pictures and tables are made by JavaScript.
+
+## Commands
+
+```sh
+tools/setup.sh                        # once: downloads GBDK 4.6.0 (Apple silicon Mac)
+make                                  # builds build/boombox.gbc
+make test                             # every test, in an emulator (about 90 s)
+TEST_ONLY=0 node playtest.mjs         # one test, by its place in the list
+node still.mjs 1046 18 16 0,2 stairs  # draws a board without running the game
+```
+
+Run `make test` before calling work done, and look at the screenshots in `build/shots/`.
+
+## The real console
+
+- **`make cart` erases the cartridge, and there is no way to back it up.** Never run it unless the user asked for that write.
+- `cartboy build/boombox.gbc --try` writes nothing, but it restarts the console. Someone may be playing, so ask first.
+
+## Layout
+
+```
+model.mjs          levels, colours, pictures, which cells touch, turns, and what the screen should look like
+convert.mjs        turns model.mjs into build/art.c, build/art.h and build/banks.bin
+addbanks.mjs       puts banks.bin in the finished game. Compiling that much data would take minutes
+playtest.mjs       the tests
+still.mjs          draws one board to build/shots/
+src/main.c         the rules, the controls and drawing a still shape
+src/turn.c         the turn animation, with turn_asm.s
+src/draw_asm.s     fills in the tile map
+src/sound.c        sound effects
+tools/emulator.mjs runs the game for the tests
+tools/player/      the emulator, and a page to play in a browser. Not ours: see the licenses there
+```
+
+## How it works
+
+- A **pose** is a way a shape can stand. The cube has one and the stairs have twelve. A **slot** is a place in a pose, and `view[slot]` is the cell there. Turning changes the pose and the view, never the cells.
+- `draw()` in `model.mjs` says what every pixel should be, and the tests compare the emulator's screen with it. A change to how the game looks has to be made in both `model.mjs` and `src/`.
+- Turning shows three ready-made pictures. Turning back plays them the other way round.
+- To add a level, add a line to `SHAPES`. Shapes have to fit in 4x4x4 blocks and have at most 96 cells. No count can reach 10, because there is no picture for it.
+
+## Limits to watch
+
+- Each 8x8 square has four colours, from one of eight background palettes. All eight are used. `convert.mjs` stops if a square doesn't fit one.
+- Tiles are nearly full: 26 more for shapes and text together. `convert.mjs` stops with "too many tiles".
+- 40 sprites, and only ten on a line. Whatever matters most goes first.
+- All code has to be in the first 16 KB, since the rest is swapped in and out. `addbanks.mjs` checks.
+- A drawing may take two frames at most, and a turn 15. The tests check both.
+- Sprites, map and colours have to change in the same frame. Use `release_sprites()`, not `vsync()`, when new sprites are waiting.
+- The tests find variables by name, so ones they read can't be `static`.
