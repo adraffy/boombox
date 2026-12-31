@@ -1,12 +1,44 @@
 // Everything about Boombox that is not the game itself: shapes, colours, pictures, which cells touch,
 // how turns move them, and what the screen should look like.
-// convert.mjs turns this into tables for the Game Boy. playtest.mjs checks the game's screen against draw().
+// convert.ts turns this into tables for the Game Boy. playtest.ts checks the game's screen against draw().
 
 export const N = 4, W = 160, H = 144;
 
+export type Vec = number[];               // x, y, z
+export type Colour = number[];            // red, green, blue, 0 to 31
+export type Look = 'red' | 'grey' | 'won' | null;
+export type Picture = number | string;    // a key of PICTURES
+export type Pixel = [x: number, y: number, colour: string];
+export interface Sprite { x: number; y: number; pixels: Pixel[] }
+export interface CellLook { base: string; picture: Picture | null }
+export interface Backdrop { tiles: string[]; at: (tx: number, ty: number) => number }
+export interface Level {
+  name: string; back: string; mines: number; holes?: number;
+  has: (x: number, y: number, z: number) => boolean;
+  gone?: (u: number, v: number, side: number, x: number, y: number, z: number) => boolean;
+}
+export interface Face { block: Vec; side: number; middle: Vec; size: number; dark?: boolean; order: number[] }
+export interface Step { slot: number; turns: number[] }
+export interface Pose {
+  blocks: Vec[]; has: Set<string>; faces: Face[]; slotAt: Map<string, number>; full: number; seen: number;
+  map: ({ slot: number; p: number; q: number } | null)[][]; glow: (string | null)[][]; close: Uint8Array; rim: number[][];
+  next: number[]; from: number[][]; steps: Step[][]; ones?: boolean[]; pictures?: TurnPicture[];
+}
+export interface Shape { poses: Pose[]; near: number[][]; cells: number }
+export interface Board {
+  shape: number; pose: number; facing: number[]; view: number[]; mark: number[]; mine: boolean[]; count: number[];
+  state: number; cursor: number; seconds: number; nearOnly: boolean; blown: number; exploding?: boolean;
+}
+export interface Shot { bg: string[][]; sprites: Sprite[]; dropped: number; look: Look; faces?: number[]; names?: Record<string, Colour> }
+interface TurnSquare { tx: number; ty: number; slots: number[]; sides: number[]; pixels: number[] }
+interface TurnTile { cost: number; palette: number; names: string[] }
+export interface TurnPicture { squares: TurnSquare[]; spots: (number[] | null)[]; tables: TurnTile[][] }
+interface TurnPlan { order: (number | undefined)[]; light: number[][] }
+type MapCell = { face: Face; p: number; q: number } | null;
+
 /* ---- Colours, 0 to 31 ---- */
 export const D = 'D'; // background and the lines between cells
-const INK = {
+const INK: Record<string, Colour> = {
   D: [2, 2, 6], white: [31, 31, 31], yellow: [31, 31, 8],
   n1: [17, 28, 31], n2: [13, 28, 10], n3: [31, 9, 9], n4: [26, 17, 31],
   n5: [31, 21, 8], n6: [9, 27, 23], n7: [31, 31, 31], n8: [21, 21, 23], n9: [31, 31, 31],
@@ -21,10 +53,10 @@ const FACE_COLOURS = [
   [10, 27, 27], // back right, opposite green: teal
 ];
 const COVERED_LIGHT = [1, 0.72, 0.5], OPEN_LIGHT = [0.3, 0.21, 0.15]; // as the top, left side and right side
-const lightOf = (colour, k) => colour.map((v, i) => Math.min(31, Math.round(v * k + INK.D[i] * (1 - k) * 0.6)));
-export const faceColour = (face, side, open) => lightOf(FACE_COLOURS[face], (open ? OPEN_LIGHT : COVERED_LIGHT)[side]);
+const lightOf = (colour: Colour, k: number) => colour.map((v, i) => Math.min(31, Math.round(v * k + INK.D[i] * (1 - k) * 0.6)));
+export const faceColour = (face: number, side: number, open: boolean) => lightOf(FACE_COLOURS[face], (open ? OPEN_LIGHT : COVERED_LIGHT)[side]);
 // The real colour of a name like Ct (covered, top) depends on which faces are showing.
-export function colourOf(name, faces) {
+export function colourOf(name: string, faces: number[] = []): Colour {
   if (INK[name]) return INK[name];
   const side = 'tlr'.indexOf(name[1]);
   return faceColour(faces[side], side, name[0] === 'R');
@@ -42,9 +74,9 @@ export const SPRITE_PALETTES = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => (n === 1 ? [D
 /* ---- When a game is over ----
  * The background goes red while the mines go off, then everything but red and white goes grey. After a win it goes green. */
 export const RED_BACK = [9, 1, 4], GREY_BACK = [1, 1, 2], WON_BACK = [1, 8, 5];
-const isColour = (a, b) => a.every((v, i) => v === b[i]);
-export function tinted(colour, look) {
-  if (isColour(colour, INK.D)) return { red: RED_BACK, grey: GREY_BACK, won: WON_BACK }[look] || colour;
+const isColour = (a: Colour, b: Colour) => a.every((v, i) => v === b[i]);
+export function tinted(colour: Colour, look: Look): Colour {
+  if (isColour(colour, INK.D)) return look ? { red: RED_BACK, grey: GREY_BACK, won: WON_BACK }[look] : colour;
   if (look !== 'grey' || isColour(colour, INK.n3) || isColour(colour, INK.white)) return colour;
   const light = (colour[0] * 5 + colour[1] * 9 + colour[2] * 2) >> 4;
   return [light, light, light + 1];
@@ -52,7 +84,7 @@ export function tinted(colour, look) {
 
 /* ---- Pictures, 6 wide and 8 high ----
  * The flag is 7 wide, with a shadow (s) so it stands out on every colour. o is its pole. */
-export const PICTURES = {
+export const PICTURES: Record<Picture, string> = {
   1: '..##.. .###.. ..##.. ..##.. ..##.. ..##.. ..##.. .####.',
   2: '.####. ##..## ....## ...##. ..##.. .##... ##.... ######',
   3: '.####. ##..## ....## ..###. ....## ....## ##..## .####.',
@@ -68,7 +100,7 @@ export const PICTURES = {
   dot: '...... ...... ...... ..##.. ..##.. ...... ...... ......', // a number you are too far from to read
 };
 // Digits that lean with the left and right sides. Drawn by hand: slanting the ones above closes up the 2.
-const LEANING = [null, {
+const LEANING: (Record<Picture, string> | null)[] = [null, {
   1: '..#... .###.. ..##.. ..##.. ..##.. ..##.. .###.. ...##.',
   2: '###... #####. ....## ...##. .###.. ##.... ####.. ..####',
   3: '###... #####. ....## ..###. ...##. ....## ###.## ..###.',
@@ -89,15 +121,16 @@ const LEANING = [null, {
   8: '..###. .##.## ##..## #####. .##### ##..## ##.##. .###..',
   9: '..###. .##.## ##..## ##..## .##### ....## ##.##. .###..',
 }];
-export const artOf = (picture, side) => LEANING[side]?.[picture] || PICTURES[picture];
+export const artOf = (picture: Picture, side: number) => LEANING[side]?.[picture] || PICTURES[picture];
 PICTURES.boom = PICTURES.mine; // any more mines that went off with the first, in white
 PICTURES.blast = 'rrrrrr r#rr#r rr##rr r####r r####r rr##rr r#rr#r rrrrrr'; // the mine you hit, while the cube is turning
 // And when it is still: the whole cell goes red, with this on it in white. 11 wide and 11 high.
 const BURST = '.....#..... .#...#...#. ..#.###.#.. ...#####... ..#######.. ########### ..#######.. ...#####... ..#.###.#.. .#...#...#. .....#.....'.split(' ');
-export const PICTURE_NAMES = [1, 2, 3, 4, 5, 6, 7, 8, 9, 'flag', 'mine', 'cross', 'dot', 'boom', 'blast']; // numbered from 1 in the game
-export const inkOf = (picture) => ({ flag: 'n3', mine: 'n3', cross: 'n3', dot: 'n1', boom: 'white', blast: 'white' })[picture] || `n${picture}`;
+export const PICTURE_NAMES: Picture[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 'flag', 'mine', 'cross', 'dot', 'boom', 'blast']; // numbered from 1 in the game
+const INKS: Record<Picture, string> = { flag: 'n3', mine: 'n3', cross: 'n3', dot: 'n1', boom: 'white', blast: 'white' };
+export const inkOf = (picture: Picture) => INKS[picture] || `n${picture}`;
 
-export const FONT = { // 5 wide, 7 high
+export const FONT: Record<string, string> = { // 5 wide, 7 high
   0: '.###. #...# #..## #.#.# ##..# #...# .###.', 1: '..#.. .##.. ..#.. ..#.. ..#.. ..#.. .###.',
   2: '.###. #...# ....# ..##. .#... #.... #####', 3: '.###. #...# ....# ..##. ....# #...# .###.',
   4: '...#. ..##. .#.#. #..#. ##### ...#. ...#.', 5: '##### #.... ####. ....# ....# #...# .###.',
@@ -120,12 +153,12 @@ export const FONT = { // 5 wide, 7 high
  * + a covered one's and # the colour of text. at(tx, ty) says which tile goes where on the screen, from 1, or 0 for none. */
 export const BACK_TILES = 4; // the most that one has
 const NIGHT = (() => { // stars: about a third of the squares have one, and the bright ones are never close together
-  const rnd = random(11), sky = [];
+  const rnd = random(11), sky: number[] = [];
   for (let i = 0; i < 360; i++) { const n = rnd(), near = [1, 2, 19, 20, 21, 40].some((k) => sky[i - k] >= 3); sky.push(n < 0.13 ? 1 : n < 0.25 ? 2 : n < 0.32 && !near ? 3 : n < 0.36 && !near ? 4 : 0); }
   return sky;
 })();
-const slanted = (f) => Array.from({ length: 8 }, (_, y) => Array.from({ length: 8 }, (_, x) => (f(x, y) % 8 < 4 ? 'o' : '.')).join('')).join(' ');
-export const BACKDROPS = {
+const slanted = (f: (x: number, y: number) => number) => Array.from({ length: 8 }, (_, y) => Array.from({ length: 8 }, (_, x) => (f(x, y) % 8 < 4 ? 'o' : '.')).join('')).join(' ');
+export const BACKDROPS: Record<string, Backdrop> = {
   stars: { tiles: ['........ ........ .....o.. ........ ........ ........ ........ ........', '........ ........ ........ ........ ........ ..+..... ........ ........',
     '........ ........ ........ ........ ....#... ........ ........ ........', '........ ..o..... ..+..... oo+#+oo. ..+..... ..o..... ........ ........'], at: (tx, ty) => NIGHT[ty * 20 + tx] },
   dots: { tiles: ['........ ........ ........ ...oo... ...oo... ........ ........ ........'], at: () => 1 },
@@ -133,12 +166,12 @@ export const BACKDROPS = {
   stripes: { tiles: [slanted((x, y) => x + y)], at: () => 1 },
   arrows: { tiles: [slanted((x, y) => x + y), slanted((x, y) => 7 - x + y)], at: (tx) => (tx < 10 ? 1 : 2) }, // stripes that point up
 };
-export const BACK_NAMES = Object.keys(BACKDROPS), BACK_INK = { '.': D, '+': 'Ct', o: 'Rt', '#': 'n1' };
+export const BACK_NAMES = Object.keys(BACKDROPS), BACK_INK: Record<string, string> = { '.': D, '+': 'Ct', o: 'Rt', '#': 'n1' };
 const BACK_FROM = 8; // how many pixels from the shape it starts
 
 /* Where the background meets the shape: the colours of a square that has none of the shape in it, but is close to it. There
  * is a dark edge of the same width all the way round, with the line of light in it. Dots and stars are whole or not there. */
-export function rimSquare(pose, back, tx, ty) {
+export function rimSquare(pose: Pose, back: string, tx: number, ty: number): string[] {
   const { tiles, at } = BACKDROPS[back], n = at(tx, ty), art = n ? tiles[n - 1].split(' ').join('') : '.'.repeat(64), places = art.split('').map((_, i) => (ty * 8 + (i >> 3)) * W + tx * 8 + (i & 7));
   const line = places.map((i) => pose.glow[(i / W) | 0][i % W]), light = line.find(Boolean), whole = back === 'dots' || back === 'stars', cut = whole && places.some((i, k) => art[k] !== '.' && pose.close[i]);
   return places.map((i, k) => {
@@ -153,9 +186,10 @@ export function rimSquare(pose, back, tx, ty) {
  * y down to the left, z up. Every outside face of a block is a cell. To add a level, add a line here.
  * holes is how many cells are missing at random. gone(across, down, side, x, y, z) picks missing ones that are always the same:
  * across and down are 0 to 3 on that side of the cube. Sides are 0 top, 1 left, 2 right, and 3, 4 and 5 behind them. */
-const mid = (v) => v === 1 || v === 2, high = (v) => v > 1;
-const cube = () => true, corner = (x, y, z) => !(high(x) && high(y) && high(z)), stairs = (x, y, z) => z <= 3 - x, jack = (x, y, z) => mid(x) + mid(y) + mid(z) >= 2;
-export const SHAPES = [
+const mid = (v: number) => v === 1 || v === 2, high = (v: number) => v > 1;
+const cube = () => true, corner = (x: number, y: number, z: number) => !(high(x) && high(y) && high(z)), stairs = (x: number, _y: number, z: number) => z <= 3 - x;
+const jack = (x: number, y: number, z: number) => [x, y, z].filter(mid).length >= 2;
+export const SHAPES: Level[] = [
   { name: 'CUBE', back: 'stars', mines: 15, has: cube },
   { name: 'HOLES', back: 'dots', mines: 13, holes: 14, has: cube },
   { name: 'DIAMOND', back: 'checks', mines: 14, has: cube, gone: (u, v) => u === v && mid(u) },
@@ -176,11 +210,11 @@ export const SHAPES = [
 ];
 export const CELLS = 96, NEAR = 10; // the most cells a shape has, and the most that touch one cell
 const NORMALS = [[0, 0, 1], [0, 1, 0], [1, 0, 0], [0, 0, -1], [-1, 0, 0], [0, -1, 0]]; // top, left, right, and what is behind them
-const add = (p, q, k = 1) => p.map((v, i) => v + q[i] * k + 0), sum = (p) => p[0] + p[1] + p[2];
+const add = (p: Vec, q: Vec, k = 1): Vec => p.map((v, i) => v + q[i] * k + 0), sum = (p: Vec) => p[0] + p[1] + p[2];
 
 /* ---- Turns, by a quarter ---- */
 export const TURNS = ['SPIN_LEFT', 'SPIN_RIGHT', 'TIP_UP', 'TIP_DOWN', 'ROLL_UP', 'ROLL_DOWN'];
-const TURN = [
+const TURN: ((p: Vec) => Vec)[] = [
   ([x, y, z]) => [-y, x, z],   // SPIN_LEFT: the right face goes to the left
   ([x, y, z]) => [y, -x, z],   // SPIN_RIGHT: the left face goes to the right
   ([x, y, z]) => [x, -z, y],   // TIP_UP: the left face goes to the top
@@ -197,38 +231,38 @@ export const TURN_FACES = TURN.map((turn) => { const to = NORMALS.map((n) => NOR
 export const DIRS = ['up', 'down', 'left', 'right'];
 const HEADING = [[5, 1, 4, 2], [0, 3, 4, 2], [0, 3, 1, 5]].map((h) => h.map((n) => NORMALS[n])); // by side, then by direction
 const FOLLOW = [[3, null, 5, null], [null, 2, 1, null], [null, 4, null, 0]]; // the first turn to try when a step goes out of view
-const SORT = [(m) => [m[1], m[0]], (m) => [-m[2], m[0]], (m) => [-m[2], -m[1]], (m) => [m[1], m[0]], (m) => [-m[2], m[1]], (m) => [-m[2], m[0]]];
+const SORT: ((m: Vec) => number[])[] = [(m) => [m[1], m[0]], (m) => [-m[2], m[0]], (m) => [-m[2], -m[1]], (m) => [m[1], m[0]], (m) => [-m[2], m[1]], (m) => [-m[2], m[0]]];
 
 // The pixels of a cell on side 0, 1 or 2, from its middle: [x, y, p, q], where p and q run from 0 to 15 across it.
 const CELL_PIXELS = [0, 1, 2].map((side) => {
-  const out = [];
+  const out: number[][] = [];
   for (let y = -16; y < 16; y++) for (let x = -16; x < 16; x++) {
     const p = side === 0 ? y + 9 + (x >> 1) : x + 8, q = side === 0 ? y + 8 - (x >> 1) : side === 1 ? y + 12 - ((x + 8) >> 1) : y + 5 + ((x + 8) >> 1);
     if (p >= 0 && p < 16 && q >= 0 && q < 16) out.push([x, y, p, q]);
   }
   return out;
 });
-const onScreen = ([x, y, z]) => [80 + 16 * (x - y), 80 + 8 * (x + y) - 16 * z];
+const onScreen = ([x, y, z]: Vec) => [80 + 16 * (x - y), 80 + 8 * (x + y) - 16 * z];
 
 /* A line of light round the shape, two pixels away from it, in the colours of its covered cells. It is what makes the shape
  * stand out from the background. Each 8x8 square can only use one side's colour for it, so that a palette has it. */
-function glowRound(map) {
+function glowRound(map: MapCell[][]) {
   // Pictures here are one number for each pixel, 0 or 1. grown is a picture with a pixel more on every side, corners too.
-  const grown = (from) => {
-    const across = from.map((v, i) => v | (i % W && from[i - 1]) | (i % W < W - 1 && from[i + 1]));
+  const grown = (from: Uint8Array) => {
+    const across = from.map((v, i) => v | (i % W ? from[i - 1] : 0) | (i % W < W - 1 ? from[i + 1] : 0));
     return across.map((v, i) => v | (across[i - W] || 0) | (across[i + W] || 0));
   };
-  const flipped = (from) => from.map((v) => 1 - v), cells = Uint8Array.from(map.flat(), (c) => (c && c.p && c.q ? 1 : 0));
+  const flipped = (from: Uint8Array) => from.map((v) => 1 - v), cells = Uint8Array.from(map.flat(), (c) => (c && c.p && c.q ? 1 : 0));
   const solid = flipped(grown(flipped(grown(cells)))); // the lines between cells count too
   const one = grown(solid), two = grown(one), line = two.map((v, i) => v & ~one[i]);
   let close = two; // everything the background keeps away from
   for (let i = 3; i < BACK_FROM; i++) close = grown(close);
   // Nothing but text can be drawn above row 16, so where the line would go up there it comes down a pixel instead.
   for (let i = 16 * W; i < 17 * W; i++) if (line[i - W] && !solid[i]) line[i] = 1;
-  const glow = map.map((row) => row.map(() => null)), rim = []; // rim: the squares that need rimSquare
+  const glow = map.map((row) => row.map((): string | null => null)), rim: number[][] = []; // rim: the squares that need rimSquare
   for (let ty = 2; ty < H / 8; ty++) for (let tx = 0; tx < W / 8; tx++) {
-    const votes = [0, 0, 0], here = new Set(), all = Array.from({ length: 64 }, (_, i) => (ty * 8 + (i >> 3)) * W + tx * 8 + (i & 7)), lit = all.filter((i) => line[i]);
-    for (const i of all) if (cells[i]) { const { face } = map[(i / W) | 0][i % W]; if (!face.dark) here.add(face.side); }
+    const votes = [0, 0, 0], here = new Set<number>(), all = Array.from({ length: 64 }, (_, i) => (ty * 8 + (i >> 3)) * W + tx * 8 + (i & 7)), lit = all.filter((i) => line[i]);
+    for (const i of all) if (cells[i]) { const { face } = map[(i / W) | 0][i % W]!; if (!face.dark) here.add(face.side); }
     if (!here.size && all.some((i) => close[i])) rim.push([tx, ty]);
     if (lit.length && !here.size) for (const i of lit) {
       let near = 9, side = 0;
@@ -241,59 +275,60 @@ function glowRound(map) {
   return { glow, close, rim };
 }
 
-function makePose(blocks) {
-  const has = new Set(blocks.map(String)), faces = [];
-  for (const block of blocks) NORMALS.forEach((n, side) => { if (!has.has(add(block, n).join())) faces.push({ block, side, middle: add(block, n, 0.5) }); });
+function makePose(blocks: Vec[]): Pose {
+  const has = new Set(blocks.map(String)), faces: Face[] = [];
+  for (const block of blocks) NORMALS.forEach((n, side) => { if (!has.has(add(block, n).join())) faces.push({ block, side, middle: add(block, n, 0.5), size: 0, order: [] }); });
   // Which cell each pixel shows: the one nearest to you.
-  const map = Array.from({ length: H }, () => Array(W).fill(null));
+  const map: MapCell[][] = Array.from({ length: H }, () => Array(W).fill(null));
   for (const face of faces) {
-    face.size = 0;
     if (face.side > 2) continue;
     const [cx, cy] = onScreen(face.middle);
-    for (const [x, y, p, q] of CELL_PIXELS[face.side]) if (!map[cy + y][cx + x] || sum(map[cy + y][cx + x].face.middle) < sum(face.middle)) map[cy + y][cx + x] = { face, p, q };
+    for (const [x, y, p, q] of CELL_PIXELS[face.side]) { const there = map[cy + y][cx + x]; if (!there || sum(there.face.middle) < sum(face.middle)) map[cy + y][cx + x] = { face, p, q }; }
   }
   for (const cell of map.flat()) if (cell) cell.face.size++;
   // Under an overhang, a left side can be right next to a right side, and no palette has the colours of both.
   // The one behind is always mostly covered there, so it is left dark, like a shadow.
   for (let ty = 0; ty < H; ty += 8) for (let tx = 0; tx < W; tx += 8) {
-    const here = new Set(map.slice(ty, ty + 8).flatMap((row) => row.slice(tx, tx + 8)).filter((c) => c && c.p && c.q).map((c) => c.face));
+    const here = new Set(map.slice(ty, ty + 8).flatMap((row) => row.slice(tx, tx + 8)).flatMap((c) => (c && c.p && c.q ? [c.face] : [])));
     if ([1, 2].every((side) => [...here].some((f) => f.side === side))) for (const f of here) if (f.size < CELL_PIXELS[f.side].length) f.dark = true;
   }
   const { glow, close, rim } = glowRound(map);
   for (const row of map) row.forEach((c, x) => { if (c?.face.dark) row[x] = null; });
   for (const f of faces) if (f.dark) f.size = 0;
   // Cells you can see all of come first, then the ones that are partly covered, then the rest.
-  const rank = (f) => (f.side > 2 || !f.size ? 2 : f.size < CELL_PIXELS[f.side].length ? 1 : 0);
+  const rank = (f: Face) => (f.side > 2 || !f.size ? 2 : f.size < CELL_PIXELS[f.side].length ? 1 : 0);
   faces.forEach((f) => { f.order = [rank(f), f.side, ...SORT[f.side](f.middle), sum(f.middle)]; });
   faces.sort((f, g) => { const i = f.order.findIndex((v, k) => v !== g.order[k]); return f.order[i] - g.order[i]; });
   const slotAt = new Map(faces.map((f, slot) => [f.middle.join(), slot]));
   return {
     blocks, has, faces, slotAt, glow, close, rim, full: faces.filter((f) => rank(f) === 0).length, seen: faces.filter((f) => rank(f) < 2).length,
-    map: map.map((row) => row.map((c) => c && { slot: slotAt.get(c.face.middle.join()), p: c.p, q: c.q })),
+    map: map.map((row) => row.map((c) => c && { slot: slotAt.get(c.face.middle.join())!, p: c.p, q: c.q })),
+    next: [], from: [], steps: [], // shapeOf fills these in
   };
 }
 
-const SHAPE_CACHE = new Map();
-export function shapeOf(number) {
-  const { has } = SHAPES[number], start = [];
-  for (let i = 0; i < N ** 3; i++) { const p = [i % N, ((i / N) | 0) % N, (i / N / N) | 0]; if (has(...p)) start.push(p.map((v) => v - (N - 1) / 2)); }
+const SHAPE_CACHE = new Map<string, Shape>();
+export function shapeOf(number: number): Shape {
+  const { has } = SHAPES[number], start: Vec[] = [];
+  for (let i = 0; i < N ** 3; i++) { const p = [i % N, ((i / N) | 0) % N, (i / N / N) | 0]; if (has(p[0], p[1], p[2])) start.push(p.map((v) => v - (N - 1) / 2)); }
   const id = start.join(';');
-  if (SHAPE_CACHE.has(id)) return SHAPE_CACHE.get(id);
+  const made = SHAPE_CACHE.get(id);
+  if (made) return made;
 
-  const poses = [], known = new Map(), nameOf = (blocks) => blocks.map(String).sort().join(';');
-  const pose = (blocks) => { const name = nameOf(blocks); if (!known.has(name)) { known.set(name, poses.length); poses.push(makePose(blocks)); } return known.get(name); };
+  const poses: Pose[] = [], known = new Map<string, number>(), nameOf = (blocks: Vec[]) => blocks.map(String).sort().join(';');
+  const pose = (blocks: Vec[]) => { const name = nameOf(blocks); if (!known.has(name)) { known.set(name, poses.length); poses.push(makePose(blocks)); } return known.get(name)!; };
   pose(start);
   for (const at of poses) {
     at.next = TURN.map((turn) => pose(at.blocks.map((p) => turn(p).map((v) => v + 0))));
     // from[turn][slot] is the slot, before the turn, of the cell that ends up in this one.
-    at.from = TURN.map((turn, t) => { const from = []; at.faces.forEach((f, slot) => { from[poses[at.next[t]].slotAt.get(turn(f.middle).map((v) => v + 0).join())] = slot; }); return from; });
+    at.from = TURN.map((turn, t) => { const from: number[] = []; at.faces.forEach((f, slot) => { from[poses[at.next[t]].slotAt.get(turn(f.middle).map((v) => v + 0).join())!] = slot; }); return from; });
   }
   // Walking straight on, over edges and up walls. If that goes out of view, the shape turns to follow.
   for (const at of poses) at.steps = at.faces.slice(0, at.full).map(({ block, side }) => HEADING[side].map((go, d) => {
     const n = NORMALS[side], wall = add(add(block, go), n), flat = add(block, go);
-    const slot = at.slotAt.get((at.has.has(wall.join()) ? add(wall, go, -0.5) : at.has.has(flat.join()) ? add(flat, n, 0.5) : add(block, go, 0.5)).join());
+    const slot = at.slotAt.get((at.has.has(wall.join()) ? add(wall, go, -0.5) : at.has.has(flat.join()) ? add(flat, n, 0.5) : add(block, go, 0.5)).join())!;
     if (slot < at.full) return { slot, turns: [] };
-    const turnBy = (turns) => { let pose = at, s = slot; for (const t of turns) { s = pose.from[t].indexOf(s); pose = poses[pose.next[t]]; } return s < pose.full && { slot: s, turns }; };
+    const turnBy = (turns: number[]) => { let pose = at, s = slot; for (const t of turns) { s = pose.from[t].indexOf(s); pose = poses[pose.next[t]]; } return s < pose.full && { slot: s, turns }; };
     const first = [FOLLOW[side][d], 0, 1, 2, 3, 4, 5].filter((t) => t !== null);
     for (const t of first) { const step = turnBy([t]); if (step) return step; }
     for (const t of first) for (let u = 0; u < 6; u++) { const step = turnBy([t, u]); if (step) return step; }
@@ -309,7 +344,7 @@ export function shapeOf(number) {
   return shape;
 }
 // The missing cells that are the same every time.
-export function goneFrom(number) {
+export function goneFrom(number: number): number[] {
   const { gone } = SHAPES[number];
   if (!gone) return [];
   return shapeOf(number).poses[0].faces.flatMap(({ block, side }, i) => { const [x, y, z] = block.map((v) => v + (N - 1) / 2), [u, v] = [[x, y], [x, z], [y, z]][side % 3]; return gone(u, v, side, x, y, z) ? [i] : []; });
@@ -317,27 +352,28 @@ export function goneFrom(number) {
 
 /* ---- Where things are on the screen ---- */
 // Top left pixel of the picture in a slot.
-export function pictureAt(pose, slot) {
+export function pictureAt(pose: Pose, slot: number) {
   const { side, middle } = pose.faces[slot], [x, y] = onScreen(middle);
   return [x - [3, 2, 2][side], y - 4];
 }
 
 // Sprites are scarce, so a picture goes in the background when its squares have a colour to spare.
 // Red has one on the left side only. The colour of ones has one, except on a top cell next to a left or right one.
-function onesFit(pose, slot) {
+function onesFit(pose: Pose, slot: number) {
   const { side } = pose.faces[slot], [x, y] = pictureAt(pose, slot);
   if (side) return true;
   for (let v = 0; v < 16; v++) for (let u = 0; u < 16; u++) { const cell = pose.map[y - 4 + v][x - 5 + u]; if (cell && cell.p && cell.q && pose.faces[cell.slot].side) return false; }
   return true;
 }
-export const fitsOnes = (pose) => (pose.ones ||= pose.faces.slice(0, pose.full).map((_, s) => onesFit(pose, s)));
-export const fitsBackground = (pose, slot, picture) => (inkOf(picture) === 'n1' && fitsOnes(pose)[slot]) || (inkOf(picture) === 'n3' && pose.faces[slot].side === 1);
-export const canOverflow = (pose, slot) => pose.faces[slot].side > 0; // if sprites run out, these go in the background in the colour of ones
+export const fitsOnes = (pose: Pose) => (pose.ones ||= pose.faces.slice(0, pose.full).map((_, s) => onesFit(pose, s)));
+export const fitsBackground = (pose: Pose, slot: number, picture: Picture) => (inkOf(picture) === 'n1' && fitsOnes(pose)[slot]) || (inkOf(picture) === 'n3' && pose.faces[slot].side === 1);
+export const canOverflow = (pose: Pose, slot: number) => pose.faces[slot].side > 0; // if sprites run out, these go in the background in the colour of ones
 
 /* The background's colour at a pixel. lookOf(slot) says how a slot looks: base is 'covered', 'lit', 'open' or 'hole',
  * and picture, if it is drawn in the background. */
-export function background(pose, x, y, lookOf) {
-  if (pose.glow[y][x]) return pose.glow[y][x];
+export function background(pose: Pose, x: number, y: number, lookOf: (slot: number) => CellLook): string {
+  const light = pose.glow[y][x];
+  if (light) return light;
   const cell = pose.map[y][x];
   if (!cell) return D;
   const { p, q, slot } = cell, { side } = pose.faces[slot], { base, picture } = lookOf(slot);
@@ -357,32 +393,32 @@ export function background(pose, x, y, lookOf) {
   return `C${'tlr'[side]}`;
 }
 
-export function spritePicture(pose, slot, picture) {
+export function spritePicture(pose: Pose, slot: number, picture: Picture): Sprite {
   const { side } = pose.faces[slot], pole = side === 2 ? 'white' : D, [x, y] = pictureAt(pose, slot);
-  return { x, y, pixels: artOf(picture, side).split(' ').flatMap((row, v) => [...row].flatMap((c, u) => (c === '.' ? [] : [[u, v, c === 'o' ? pole : c === 's' ? D : inkOf(picture)]]))) };
+  return { x, y, pixels: artOf(picture, side).split(' ').flatMap((row, v) => [...row].flatMap((c, u): Pixel[] => (c === '.' ? [] : [[u, v, c === 'o' ? pole : c === 's' ? D : inkOf(picture)]]))) };
 }
 // The mine you hit. These cover the cell, so they work on any side.
-export function blastSprites(pose, slot) {
-  const { side, middle } = pose.faces[slot], [cx, cy] = onScreen(middle), pieces = [], [left, top, wide, high] = [[16, 8, 4, 2], [8, 12, 2, 3], [8, 12, 2, 3]][side];
+export function blastSprites(pose: Pose, slot: number): Sprite[] {
+  const { side, middle } = pose.faces[slot], [cx, cy] = onScreen(middle), pieces: Sprite[] = [], [left, top, wide, high] = [[16, 8, 4, 2], [8, 12, 2, 3], [8, 12, 2, 3]][side];
   for (let r = 0; r < high; r++) for (let c = 0; c < wide; c++) {
     const x = c * 8 - left, y = r * 8 - top, [middleX, middleY] = [[-1, -1], [0, 0], [0, -1]][side]; // the middle of the red part
     const pixels = CELL_PIXELS[side].filter(([u, v, p, q]) => p && q && u >= x && u < x + 8 && v >= y && v < y + 8)
-      .map(([u, v]) => [u - x, v - y, BURST[v - middleY + 5]?.[u - middleX + 5] === '#' ? 'white' : 'n3']);
+      .map(([u, v]): Pixel => [u - x, v - y, BURST[v - middleY + 5]?.[u - middleX + 5] === '#' ? 'white' : 'n3']);
     pieces.push({ x: cx + x, y: cy + y, pixels });
   }
   return pieces;
 }
 // The cursor: two pixels of yellow with a dark edge inside, so it shows on light cells too.
-const CURSOR = [0, 1, 2].map((side) => {
-  const cell = new Set(CELL_PIXELS[side].map(([x, y]) => `${x},${y}`)), run = (n, f) => Array.from({ length: n }, (_, k) => f(k));
+const CURSOR = [0, 1, 2].map((side): Sprite[] => {
+  const cell = new Set(CELL_PIXELS[side].map(([x, y]) => `${x},${y}`)), run = <T>(n: number, f: (k: number) => T) => Array.from({ length: n }, (_, k) => f(k));
   // Each piece: its top left pixel, and the pixels of the outline it starts from.
-  const pieces = side === 0 ? [
+  const pieces: [x: number, y: number, line: number[][]][] = side === 0 ? [
     [-16, -4, [...run(8, (k) => [k - 16, (3 - (k >> 1)) - 4]), ...run(8, (k) => [k - 16, (4 + (k >> 1)) - 4])]],
     [8, -4, [...run(8, (k) => [k + 8, (k >> 1) - 4]), ...run(8, (k) => [k + 8, 3 - (k >> 1)])]],
     [-4, -8, [...run(4, (k) => [k - 4, -7 - (k >> 1)]), ...run(4, (k) => [k, (k >> 1) - 8])]],
     [-4, 0, [...run(4, (k) => [k - 4, 6 + (k >> 1)]), ...run(4, (k) => [k, 7 - (k >> 1)])]],
   ] : [[0, 0], [1, 0], [0, 1], [1, 1]].map(([right, bottom]) => {
-    const slope = side === 1 ? (k) => k >> 1 : (k) => (15 - k) >> 1, end = right ? 15 : 0;
+    const slope = side === 1 ? (k: number) => k >> 1 : (k: number) => (15 - k) >> 1, end = right ? 15 : 0;
     const line = [...run(6, (k) => (right ? 15 - k : k)).map((k) => [k - 8, slope(k) + bottom * 15 - 12]), ...run(5, (k) => [end - 8, slope(end) + (bottom ? 15 - k : k) - 12])];
     const ys = line.map((p) => p[1]);
     return [right ? 0 : -8, bottom ? Math.max(...ys) - 7 : Math.min(...ys), line];
@@ -393,11 +429,11 @@ const CURSOR = [0, 1, 2].map((side) => {
       const [u, v] = at.split(',').map(Number);
       for (const [du, dv] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const to = `${u + du},${v + dv}`; if (cell.has(to) && !colour.has(to)) colour.set(to, next); }
     }
-    const pixels = [...colour].map(([at, c]) => { const [u, v] = at.split(',').map(Number); return [u - x, v - y, c]; });
+    const pixels = [...colour].map(([at, c]): Pixel => { const [u, v] = at.split(',').map(Number); return [u - x, v - y, c]; });
     return { x, y, pixels: pixels.filter(([u, v]) => u >= 0 && u < 8 && v >= 0 && v < 8) };
   });
 });
-export function cursorSprites(pose, slot) {
+export function cursorSprites(pose: Pose, slot: number): Sprite[] {
   const { side, middle } = pose.faces[slot], [cx, cy] = onScreen(middle);
   return CURSOR[side].map(({ x, y, pixels }) => ({ x: cx + x, y: cy + y, pixels }));
 }
@@ -414,53 +450,60 @@ export const HIDDEN_AT = { col: 3, x: 2, y: 2 }; // its column on the bottom lin
  * blown is the mine you hit. cursor is a slot. */
 export const [READY, PLAY, WON, LOST] = [0, 1, 2, 3];
 export const [COVERED, FLAGGED, OPENED, HOLE] = [0, 1, 2, 3];
-const lookOf = ({ state, exploding }) => (state === WON ? 'won' : state !== LOST ? null : exploding ? 'red' : 'grey'); // see tinted
-export const poseOf = (board) => shapeOf(board.shape).poses[board.pose];
+const lookOf = ({ state, exploding }: Board): Look => (state === WON ? 'won' : state !== LOST ? null : exploding ? 'red' : 'grey'); // see tinted
+export const poseOf = (board: Pick<Board, 'shape' | 'pose'>) => shapeOf(board.shape).poses[board.pose];
 
 // What a cell shows. isClose means it is next to the cursor, or under it.
-function contents({ state, mark, mine, count, nearOnly, blown }, id, isClose) {
+function contents({ state, mark, mine, count, nearOnly, blown }: Board, id: number, isClose: boolean): CellLook {
   if (mark[id] === HOLE) return { base: 'hole', picture: null };
   if (mark[id] === OPENED) return { base: 'open', picture: mine[id] ? (id === blown ? 'blast' : 'boom') : count[id] && nearOnly && state <= PLAY && !isClose ? 'dot' : count[id] || null };
   if (mark[id] === FLAGGED) return { base: 'covered', picture: state === LOST && !mine[id] ? 'cross' : 'flag' };
   return state === LOST && mine[id] ? { base: 'open', picture: 'mine' } : { base: 'covered', picture: null };
 }
 // How much of the shape was cleared, out of 100. Never quite all of it, since this is for a game that was lost.
-export function cleared({ shape, mark, mine }) {
+export function cleared({ shape, mark, mine }: Board) {
   const all = mark.filter((m) => m !== HOLE).length - SHAPES[shape].mines, open = mark.filter((m, i) => m === OPENED && !mine[i]).length;
   return Math.min(99, Math.floor((open * 100) / all));
 }
-const clearSquare = (bg, tx, ty) => { for (let i = 0; i < 64; i++) bg[ty * 8 + (i >> 3)][tx * 8 + (i & 7)] = D; };
+const clearSquare = (bg: string[][], tx: number, ty: number) => { for (let i = 0; i < 64; i++) bg[ty * 8 + (i >> 3)][tx * 8 + (i & 7)] = D; };
 // The background, in every square that isFree. inks has the names of its colours.
-function writeBack(bg, shape, isFree, inks = BACK_INK) {
+function writeBack(bg: string[][], shape: number, isFree: (tx: number, ty: number) => boolean, inks = BACK_INK) {
   const { tiles, at } = BACKDROPS[SHAPES[shape].back];
   for (let ty = 0; ty < H / 8; ty++) for (let tx = 0; tx < W / 8; tx++) {
     const n = at(tx, ty);
     if (n && isFree(tx, ty)) tiles[n - 1].split(' ').forEach((r, y) => [...r].forEach((c, x) => { bg[ty * 8 + y][tx * 8 + x] = inks[c]; }));
   }
 }
-const hasCells = (pose, tx, ty) => pose.map.slice(ty * 8, ty * 8 + 8).some((row) => row.slice(tx * 8, tx * 8 + 8).some((c) => c && c.p && c.q));
-const writeSmall = (bg, word, col) => word.forEach((row) => { for (let t = 0; t * 8 < HIDDEN_AT.x + row.length; t++) clearSquare(bg, col + t, 17); }) || word.forEach((row, v) => [...row].forEach((c, u) => { if (c === '#') bg[17 * 8 + HIDDEN_AT.y + v][col * 8 + HIDDEN_AT.x + u] = 'n1'; }));
-const writeText = (bg, s, col, row) => [...String(s)].forEach((ch, k) => clearSquare(bg, col + k, row) || FONT[ch]?.split(' ').forEach((r, y) => [...r].forEach((c, x) => {
-  if (c === '#') bg[row * 8 + y][(col + k) * 8 + x + 1] = 'n1'; })));
-function writeTop(bg, { shape, mark, seconds }) {
+const hasCells = (pose: Pose, tx: number, ty: number) => pose.map.slice(ty * 8, ty * 8 + 8).some((row) => row.slice(tx * 8, tx * 8 + 8).some((c) => c && c.p && c.q));
+function writeSmall(bg: string[][], word: string[], col: number) {
+  for (let t = 0; t * 8 < HIDDEN_AT.x + word[0].length; t++) clearSquare(bg, col + t, 17);
+  word.forEach((row, v) => [...row].forEach((c, u) => { if (c === '#') bg[17 * 8 + HIDDEN_AT.y + v][col * 8 + HIDDEN_AT.x + u] = 'n1'; }));
+}
+function writeText(bg: string[][], s: string | number, col: number, row: number) {
+  [...String(s)].forEach((ch, k) => {
+    clearSquare(bg, col + k, row);
+    FONT[ch]?.split(' ').forEach((r, y) => [...r].forEach((c, x) => { if (c === '#') bg[row * 8 + y][(col + k) * 8 + x + 1] = 'n1'; }));
+  });
+}
+function writeTop(bg: string[][], { shape, mark, seconds }: Board) {
   clearSquare(bg, 1, 1);
   PICTURES.flag.split(' ').forEach((r, y) => [...r].forEach((c, x) => { if (c === 'o' || c === '#') bg[8 + y][9 + x] = c === 'o' ? 'Cl' : 'n3'; }));
   writeText(bg, SHAPES[shape].mines - mark.filter((m) => m === FLAGGED).length, 2, 1);
   writeText(bg, String(seconds).padStart(3, '0'), 16, 1);
 }
 // The hardware shows only the first ten sprites on a line.
-function dropCrowded(sprites) {
+function dropCrowded(sprites: Sprite[]) {
   const line = Array(H + 16).fill(0);
   let dropped = 0;
   for (const s of sprites) for (let v = 0; v < 8; v++) if (++line[s.y + v] > 10) { const left = s.pixels.filter((p) => p[1] !== v); dropped += s.pixels.length - left.length; s.pixels = left; }
   return { sprites, dropped };
 }
 
-export function draw(board) {
+export function draw(board: Board): Shot {
   const { state, view, mark, cursor, blown, facing } = board, pose = poseOf(board), { near } = shapeOf(board.shape);
   const here = view[cursor], close = new Set([here, ...near[here]]), over = state === WON || state === LOST;
   // The cursor comes first, so it is in front. There is none once a game is over: then the explosion comes first.
-  const hit = state === LOST ? view.indexOf(blown) : -1, looks = [];
+  const hit = state === LOST ? view.indexOf(blown) : -1, looks: CellLook[] = [];
   const sprites = !over ? cursorSprites(pose, cursor) : hit >= 0 && hit < pose.full ? blastSprites(pose, hit) : [];
   for (let s = 0; s < pose.seen; s++) {
     let { base, picture } = contents(board, view[s], close.has(view[s]));
@@ -497,7 +540,7 @@ export function draw(board) {
 export const TURN_STEPS = 3;
 const SLIVER = 7; // pixels
 const TURN_SIZE = 0.94; // it shrinks a little, so the corners stay on the screen and there are fewer squares to send
-const FORWARD = [
+const FORWARD: ((c: number, s: number) => (p: Vec) => Vec)[] = [
   (c, s) => ([x, y, z]) => [x * c - y * s, x * s + y * c, z], // SPIN_LEFT
   (c, s) => ([x, y, z]) => [x, y * c - z * s, y * s + z * c], // TIP_UP
   (c, s) => ([x, y, z]) => [x * c - z * s, y, x * s + z * c], // ROLL_UP
@@ -508,14 +551,14 @@ export const TURN_PALETTES = [[D, 'C0', 'R0', 'n1'], [D, 'C1', 'R1', 'C2'], [D, 
 
 // The squares of one picture: which cells are in each, and where. Slivers copy the biggest cell on their side of the
 // shape, which keeps the number of tiles down.
-function turnSquares(pose, axis, step) {
+function turnSquares(pose: Pose, axis: number, step: number) {
   const angle = (Math.PI / 2) * step / (TURN_STEPS + 1), spin = FORWARD[axis](Math.cos(angle), Math.sin(angle));
-  const project = (p) => onScreen(spin(p.map((v) => v * TURN_SIZE)));
-  const map = Array.from({ length: H }, () => Array(W).fill(null)), depth = Array.from({ length: H }, () => Array(W).fill(-99));
-  const spots = pose.faces.map(() => null), showing = NORMALS.map((n) => sum(spin(n)) > 0.05);
+  const project = (p: Vec) => onScreen(spin(p.map((v) => v * TURN_SIZE)));
+  const map: (number | null)[][] = Array.from({ length: H }, () => Array(W).fill(null)), depth: number[][] = Array.from({ length: H }, () => Array(W).fill(-99));
+  const spots: (number[] | null)[] = pose.faces.map(() => null), showing = NORMALS.map((n) => sum(spin(n)) > 0.05);
   pose.faces.forEach(({ side, middle }, slot) => {
     if (!showing[side]) return; // facing away
-    const [i, j] = [0, 1, 2].filter((k) => !NORMALS[side][k]), edge = (k) => [0, 1, 2].map((m) => +(m === k));
+    const [i, j] = [0, 1, 2].filter((k) => !NORMALS[side][k]), edge = (k: number) => [0, 1, 2].map((m) => +(m === k));
     const corner = add(add(middle, edge(i), -0.5), edge(j), -0.5), o = project(corner);
     const [ax, ay] = add(project(add(corner, edge(i))), o, -1), [bx, by] = add(project(add(corner, edge(j))), o, -1);
     const det = ax * by - ay * bx, wideA = Math.max(Math.abs(bx), Math.abs(by)) / Math.abs(det) / 2, wideB = Math.max(Math.abs(ax), Math.abs(ay)) / Math.abs(det) / 2;
@@ -535,14 +578,14 @@ function turnSquares(pose, axis, step) {
   // No number on a cell with something in front of its middle.
   spots.forEach((spot, slot) => { if (spot && ![[1, 2], [4, 2], [1, 5], [4, 5]].every(([u, v]) => { const at = map[spot[1] + v]?.[spot[0] + u]; return at === slot || at === null; })) spots[slot] = null; });
 
-  const squares = [];
+  const squares: TurnSquare[] = [];
   for (let ty = 0; ty < H / 8; ty++) for (let tx = 0; tx < W / 8; tx++) {
-    const pixels = Array.from({ length: 64 }, (_, i) => map[ty * 8 + (i >> 3)][tx * 8 + (i & 7)]), size = {};
+    const pixels = Array.from({ length: 64 }, (_, i) => map[ty * 8 + (i >> 3)][tx * 8 + (i & 7)]), size: Record<number, number> = {};
     for (const s of pixels) if (s !== null) size[s] = (size[s] || 0) + 1;
     const all = Object.keys(size).map(Number).sort((p, q) => size[q] - size[p] || p - q);
     if (!all.length || (all.length === 1 && size[all[0]] < 3)) continue;
-    const slots = all.filter((s, i) => !i || size[s] >= SLIVER).slice(0, 3), sideOf = (s) => pose.faces[s].side;
-    const standIn = (s) => (slots.includes(s) ? s : slots.find((k) => sideOf(k) === sideOf(s)) ?? slots[0]);
+    const slots = all.filter((s, i) => !i || size[s] >= SLIVER).slice(0, 3), sideOf = (s: number) => pose.faces[s].side;
+    const standIn = (s: number) => (slots.includes(s) ? s : slots.find((k) => sideOf(k) === sideOf(s)) ?? slots[0]);
     squares.push({ tx, ty, slots, sides: slots.map(sideOf), pixels: pixels.map((s) => (s === null ? -1 : slots.indexOf(standIn(s)))) });
   }
   return { squares, spots, showing };
@@ -550,44 +593,45 @@ function turnSquares(pose, axis, step) {
 
 // The tile for a square when some of its cells are open: a palette, and a colour name for each pixel. Not every mix of
 // colours has a palette, so this picks the one that is wrong least.
-function squareTile({ slots, sides, pixels }, states, order) {
+function squareTile({ slots, sides, pixels }: TurnSquare, states: number, order: (number | undefined)[]): TurnTile {
   const names = slots.map((_, k) => `${(states >> k) & 1 ? 'R' : 'C'}${order.indexOf(sides[k])}`), size = slots.map((_, k) => pixels.filter((p) => p === k).length);
-  let best;
-  TURN_PALETTES.forEach((palette, i) => {
+  let best: { cost: number; palette: number; swapped: string[] } | undefined;
+  for (const [i, palette] of TURN_PALETTES.entries()) {
     let cost = 0;
     const swapped = names.map((n, k) => {
       if (palette.includes(n)) return n;
-      const swap = palette.filter((c) => c !== D && c !== 'n1').sort((p, q) => (p[0] !== n[0]) - (q[0] !== n[0]))[0];
+      const swap = palette.filter((c) => c !== D && c !== 'n1').sort((p, q) => +(p[0] !== n[0]) - +(q[0] !== n[0]))[0];
       cost += size[k] * (swap[0] !== n[0] ? 20 : n[0] === 'R' ? 1 : 5);
       return swap;
     });
     if (!best || cost < best.cost) best = { cost, palette: i, swapped };
-  });
-  return { cost: best.cost, palette: best.palette, names: pixels.map((p) => (p < 0 ? D : best.swapped[p])) };
+  }
+  const { cost, palette, swapped } = best!;
+  return { cost, palette, names: pixels.map((p) => (p < 0 ? D : swapped[p])) };
 }
 
 // What is the same for every shape: which sides are A, B and C, and how light they are part way round.
-const PLANS = [];
-export function turnPlan(axis, step) {
+const PLANS: TurnPlan[] = [];
+export function turnPlan(axis: number, step: number): TurnPlan {
   return PLANS[axis * TURN_STEPS + step - 1] ||= (() => {
     const { squares, showing } = turnSquares(shapeOf(0).poses[0], axis, step), sides = showing.flatMap((s, i) => (s ? [i] : []));
-    const orders = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]].map((o) => o.map((i) => sides[i]));
+    const orders: (number | undefined)[][] = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]].map((o) => o.map((i) => sides[i]));
     // The background is in the colours of side A. The top stays where it is in a spin, so there it should not change.
     const steady = axis ? orders : orders.filter((o) => o[0] === 0);
-    const wrong = (order) => squares.reduce((t, sq) => { for (let n = 0; n < 1 << sq.slots.length; n++) t += squareTile(sq, n, order).cost; return t; }, 0);
+    const wrong = (order: (number | undefined)[]) => squares.reduce((t, sq) => { for (let n = 0; n < 1 << sq.slots.length; n++) t += squareTile(sq, n, order).cost; return t; }, 0);
     const order = steady.map((o) => ({ o, w: wrong(o) })).sort((p, q) => p.w - q.w)[0].o;
     // The light slides from where a side was to where it is going.
     const light = order.map((side) => {
       if (side === undefined) return [0, 0];
-      const inView = (i) => (i < 3 ? i : null), from = inView(side), to = inView(TURN_FACES[axis * 2].indexOf(side)), t = step / (TURN_STEPS + 1);
-      return [COVERED_LIGHT, OPEN_LIGHT].map((l) => l[from ?? to] * (1 - t) + l[to ?? from] * t);
+      const inView = (i: number) => (i < 3 ? i : null), from = inView(side), to = inView(TURN_FACES[axis * 2].indexOf(side)), t = step / (TURN_STEPS + 1);
+      return [COVERED_LIGHT, OPEN_LIGHT].map((l) => l[(from ?? to)!] * (1 - t) + l[(to ?? from)!] * t);
     });
     return { order, light };
   })();
 }
-export const turnColour = ({ light }, i, face, open) => lightOf(FACE_COLOURS[face], light[i][open ? 1 : 0]);
+export const turnColour = ({ light }: TurnPlan, i: number, face: number, open: boolean) => lightOf(FACE_COLOURS[face], light[i][open ? 1 : 0]);
 
-export function turnPicture(pose, axis, step) {
+export function turnPicture(pose: Pose, axis: number, step: number): TurnPicture {
   pose.pictures ||= [];
   return pose.pictures[axis * TURN_STEPS + step - 1] ||= (() => {
     const { squares, spots } = turnSquares(pose, axis, step), { order } = turnPlan(axis, step);
@@ -596,50 +640,51 @@ export function turnPicture(pose, axis, step) {
 }
 
 // The board after a turn. The cursor is left for the game to place.
-export function turned(board, turn) {
+export function turned<B extends Pick<Board, 'shape' | 'pose' | 'view' | 'facing'>>(board: B, turn: number): B {
   const pose = poseOf(board);
   return { ...board, pose: pose.next[turn], view: pose.from[turn].map((s) => board.view[s]), facing: TURN_FACES[turn].map((side) => board.facing[side]) };
 }
 
 /* The screen at step 0, 1 or 2 of a turn. board is as it was before the turn. */
-export function drawTurn(board, turn, step) {
+export function drawTurn(board: Board, turn: number, step: number): Shot {
   const back = turn & 1, axis = turn >> 1, at = back ? turned(board, turn) : board, number = back ? TURN_STEPS - step : step + 1;
   const picture = turnPicture(poseOf(at), axis, number), plan = turnPlan(axis, number), looks = at.view.map((id) => contents(at, id, false));
-  const bg = Array.from({ length: H }, () => Array(W).fill(D)), sprites = [];
+  const bg: string[][] = Array.from({ length: H }, () => Array(W).fill(D)), sprites: Sprite[] = [];
   writeBack(bg, board.shape, (tx, ty) => !picture.squares.some((q) => q.tx === tx && q.ty === ty), { '.': D, '+': 'C0', o: 'R0', '#': 'n1' });
   writeTop(bg, board);
   picture.squares.forEach(({ tx, ty, slots }, i) => {
-    const states = slots.reduce((n, s, k) => n | (looks[s].base === 'open' || looks[s].base === 'hole') << k, 0);
+    const states = slots.reduce((n, s, k) => n | +(looks[s].base === 'open' || looks[s].base === 'hole') << k, 0);
     picture.tables[i][states].names.forEach((n, p) => { bg[ty * 8 + (p >> 3)][tx * 8 + (p & 7)] = n; });
   });
   looks.forEach(({ picture: name }, s) => {
-    if (!name || !picture.spots[s] || sprites.length === 40) return;
-    const [x, y] = picture.spots[s];
-    sprites.push({ x, y, pixels: PICTURES[name].split(' ').flatMap((row, v) => [...row].flatMap((c, u) => (c === '.' ? [] : [[u, v, c === 'o' || c === 's' ? D : c === 'r' ? 'n3' : inkOf(name)]]))) });
+    const spot = picture.spots[s];
+    if (!name || !spot || sprites.length === 40) return;
+    const [x, y] = spot;
+    sprites.push({ x, y, pixels: PICTURES[name].split(' ').flatMap((row, v) => [...row].flatMap((c, u): Pixel[] => (c === '.' ? [] : [[u, v, c === 'o' || c === 's' ? D : c === 'r' ? 'n3' : inkOf(name)]]))) });
   });
-  const names = { Cl: faceColour(board.facing[1], 1, false) };
+  const names: Record<string, Colour> = { Cl: faceColour(board.facing[1], 1, false) };
   plan.order.forEach((side, i) => { if (side !== undefined) for (const open of [false, true]) names[`${open ? 'R' : 'C'}${i}`] = turnColour(plan, i, at.facing[side], open); });
   return { bg, ...dropCrowded(sprites), names, look: lookOf(board) };
 }
 
 // The colour of every pixel, as [r, g, b] from 0 to 31.
-export function flatten({ bg, sprites, faces, names, look }) {
+export function flatten({ bg, sprites, faces, names, look }: Omit<Shot, 'dropped'>): Colour[] {
   const px = bg.map((r) => [...r]);
   for (const s of [...sprites].reverse()) for (const [x, y, c] of s.pixels) if (px[s.y + y]) px[s.y + y][s.x + x] = c;
-  const colours = {};
+  const colours: Record<string, Colour> = {};
   return px.flat().map((c) => (colours[c] ||= tinted(names?.[c] || colourOf(c, faces), look)));
 }
 
 /* ---- A part-played board, for pictures and tests ----
  * Opens a first cell, then plays only moves that a number proves, for up to `moves` moves. */
-export function random(seed) { return () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+export function random(seed: number) { return () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
   t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
-export function play(seed, moves, shape = 0) {
+export function play(seed: number, moves: number, shape = 0): Board {
   const rnd = random(seed), { near, cells, poses } = shapeOf(shape), mine = Array(cells).fill(false), mark = Array(cells).fill(COVERED);
   for (const i of goneFrom(shape)) mark[i] = HOLE;
   for (let left = SHAPES[shape].holes || 0; left;) { const i = (rnd() * cells) | 0; if (canBeHole(near, mark, i)) { mark[i] = HOLE; left--; } }
   const count = Array(cells).fill(0);
-  let first;
+  let first: number;
   do first = (rnd() * poses[0].full) | 0; while (mark[first] === HOLE);
   for (let left = SHAPES[shape].mines; left;) {
     const i = (rnd() * cells) | 0;
@@ -648,10 +693,10 @@ export function play(seed, moves, shape = 0) {
     for (const j of near[i]) count[j]++;
     left--;
   }
-  const open = (i) => { if (mark[i] !== COVERED) return; mark[i] = OPENED; if (!count[i]) near[i].forEach(open); };
+  const open = (i: number) => { if (mark[i] !== COVERED) return; mark[i] = OPENED; if (!count[i]) near[i].forEach(open); };
   open(first);
   for (let m = 0; m < moves; m++) {
-    const choices = [];
+    const choices: (() => void)[] = [];
     near.forEach((n, i) => {
       if (mark[i] !== OPENED || !count[i]) return;
       const covered = n.filter((j) => mark[j] === COVERED), flags = n.filter((j) => mark[j] === FLAGGED).length;
@@ -665,4 +710,4 @@ export function play(seed, moves, shape = 0) {
 }
 // Every cell keeps at least this many neighbours, so none is a pure guess and none is cut off.
 export const NEAR_LEFT = 4;
-export const canBeHole = (near, mark, i) => mark[i] !== HOLE && near[i].every((j) => mark[j] === HOLE || near[j].filter((k) => mark[k] !== HOLE).length > NEAR_LEFT);
+export const canBeHole = (near: number[][], mark: number[], i: number) => mark[i] !== HOLE && near[i].every((j) => mark[j] === HOLE || near[j].filter((k) => mark[k] !== HOLE).length > NEAR_LEFT);

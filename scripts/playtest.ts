@@ -1,10 +1,11 @@
 // Plays Boombox in an emulator and checks it. Whole screens are compared, pixel by pixel,
-// with what model.mjs says they should be. Screenshots go to build/shots/. Run with `make test`.
-import { loadGame, boot as bootRom, test, check, finish } from './tools/emulator.mjs';
-import * as model from './model.mjs';
-import { COVERED, DIRS, FLAGGED, HOLE, LOST, NEAR_LEFT, OPENED, PLAY, READY, SHAPES, WON, goneFrom, poseOf, random, shapeOf, turned } from './model.mjs';
+// with what model.ts says they should be. Screenshots go to build/shots/. Run with `make test`.
+import { loadGame, boot as bootRom, test, check, finish, type GameBoy, type Key } from './emulator.ts';
+import * as model from './model.ts';
+import type { Board, Colour } from './model.ts';
+import { COVERED, FLAGGED, HOLE, LOST, NEAR_LEFT, OPENED, PLAY, READY, SHAPES, WON, goneFrom, poseOf, random, shapeOf, turned } from './model.ts';
 
-const game = loadGame('boombox');
+const game = loadGame('boombox'), DIRS = model.DIRS as ('up' | 'down' | 'left' | 'right')[];
 const CUBE = 0, HOLES = SHAPES.findIndex((s) => s.holes), LEVELS = SHAPES.map((s, i) => ({ ...s, shape: i, missing: goneFrom(i).length + (s.holes || 0) }));
 // Levels that share a shape turn in the same way, so the longest tests use the first one of each shape, and one with holes.
 const DIFFERENT = LEVELS.filter(({ shape }) => shape === HOLES || SHAPES.findIndex((_, i) => shapeOf(i) === shapeOf(shape)) === shape);
@@ -15,25 +16,25 @@ async function boot(shape = CUBE, wait = 30) {
   check(gb.get('shape') === shape, 'START did not change the shape');
   return gb;
 }
-const list = (gb, name, n = gb.get('cells')) => Array.from({ length: n }, (_, i) => gb.get(name, i));
-const read = (gb) => ({ shape: gb.get('shape'), pose: gb.get('pose_number'), facing: list(gb, 'facing', 6), state: gb.get('state'), cursor: gb.get('cursor'), seconds: gb.get16('seconds'), nearOnly: !!gb.get('near_only'), exploding: !!gb.get('exploding'), blown: gb.get('blown'),
+const list = (gb: GameBoy, name: string, n = gb.get('cells')) => Array.from({ length: n }, (_, i) => gb.get(name, i));
+const read = (gb: GameBoy): Board => ({ shape: gb.get('shape'), pose: gb.get('pose_number'), facing: list(gb, 'facing', 6), state: gb.get('state'), cursor: gb.get('cursor'), seconds: gb.get16('seconds'), nearOnly: !!gb.get('near_only'), exploding: !!gb.get('exploding'), blown: gb.get('blown'),
   view: list(gb, 'view'), mark: list(gb, 'mark'), mine: list(gb, 'mine').map(Boolean), count: list(gb, 'count') });
 // Lets the game finish drawing, turning included.
-const settle = (gb) => { gb.frame(3); for (let i = 0; gb.get('busy'); i++) { check(i < (gb.get('state') === LOST ? 130 : 60), 'the game stopped answering'); gb.frame(); } gb.frame(2); };
-const press = (gb, key) => { gb.hold(key); gb.frame(4); gb.hold(); settle(gb); };
-const turnBy = (gb, dir) => { gb.hold('B'); gb.frame(3); gb.hold('B', dir); gb.frame(4); gb.hold('B'); settle(gb); gb.hold(); settle(gb); };
+const settle = (gb: GameBoy) => { gb.frame(3); for (let i = 0; gb.get('busy'); i++) { check(i < (gb.get('state') === LOST ? 130 : 60), 'the game stopped answering'); gb.frame(); } gb.frame(2); };
+const press = (gb: GameBoy, key: Key) => { gb.hold(key); gb.frame(4); gb.hold(); settle(gb); };
+const turnBy = (gb: GameBoy, dir: Key) => { gb.hold('B'); gb.frame(3); gb.hold('B', dir); gb.frame(4); gb.hold('B'); settle(gb); gb.hold(); settle(gb); };
 
 // The emulator tints colours the way a real screen does. This is the same sum.
-const tint = ([r, g, b]) => [(r * 13 + g * 2 + b) >> 1, (g * 3 + b) << 1, (r * 3 + g * 2 + b * 11) >> 1].join();
-function checkScreen(gb, where) {
+const tint = ([r, g, b]: Colour) => [(r * 13 + g * 2 + b) >> 1, (g * 3 + b) << 1, (r * 3 + g * 2 + b * 11) >> 1].join();
+function checkScreen(gb: GameBoy, where: string) {
   for (let i = 0; gb.get('state') === PLAY && i < 3; i++) { // not while the clock is changing
     const before = gb.get16('seconds'); gb.frame(2);
     if (gb.get16('seconds') === before) break;
   }
   comparePixels(gb, model.flatten(model.draw(read(gb))), gb.pixels(), where);
 }
-function comparePixels(gb, want, got, where) {
-  let wrong = 0, first;
+function comparePixels(gb: GameBoy, want: Colour[], got: Buffer, where: string) {
+  let wrong = 0, first = '';
   want.forEach((c, i) => {
     const have = [got[i * 4], got[i * 4 + 1], got[i * 4 + 2]].join();
     if (have !== tint(c) && !wrong++) first = `${i % 160},${(i / 160) | 0} is ${have}, not ${tint(c)}`;
@@ -42,14 +43,15 @@ function comparePixels(gb, want, got, where) {
 }
 
 // What walking one cell does, turns and all.
-function walked(board, dir) {
+type Place = Pick<Board, 'shape' | 'pose' | 'view' | 'facing' | 'cursor'>;
+function walked<P extends Place>(board: P, dir: number): P {
   const step = poseOf(board).steps[board.cursor][dir];
-  return { ...step.turns.reduce(turned, board), cursor: step.slot };
+  return { ...step.turns.reduce((b, t) => turned(b, t), board), cursor: step.slot };
 }
 // Walks the cursor to a cell the way a player would, by the shortest way.
-function goTo(gb, target) {
-  const { shape, pose, view, cursor } = read(gb), key = (b) => `${b.pose},${b.view[0]},${b.view[1]},${b.cursor}`;
-  const start = { shape, pose, view, cursor, facing: [], path: [] }, queue = [start], seen = new Set([key(start)]);
+function goTo(gb: GameBoy, target: number) {
+  const { shape, pose, view, cursor } = read(gb), key = (b: Place) => `${b.pose},${b.view[0]},${b.view[1]},${b.cursor}`;
+  const start: Place & { path: Key[] } = { shape, pose, view, cursor, facing: [], path: [] }, queue = [start], seen = new Set([key(start)]);
   for (const at of queue) {
     if (at.view[at.cursor] === target) { at.path.forEach((d) => press(gb, d)); break; }
     DIRS.forEach((dir, d) => {
@@ -61,8 +63,9 @@ function goTo(gb, target) {
 }
 
 // Finds a move the numbers prove, using only what a player can see. Falls back to a safe cell, which stands for a lucky guess.
-function nextMove({ shape, mark, count, mine }) {
-  const rules = [], { near } = shapeOf(shape);
+interface Move { cell: number; key: Key; chord?: boolean; guess?: boolean }
+function nextMove({ shape, mark, count, mine }: Board): Move {
+  const rules: { covered: number[]; left: number }[] = [], { near } = shapeOf(shape);
   for (let i = 0; i < near.length; i++) {
     if (mark[i] !== OPENED) continue;
     const covered = near[i].filter((j) => mark[j] === COVERED), left = count[i] - near[i].filter((j) => mark[j] === FLAGGED).length;
@@ -138,7 +141,7 @@ for (const { shape, name, mines, holes, missing } of LEVELS) test(`${name}: the 
     for (let k = 0; k < i; k++) press(gb, DIRS[(i + k) % 4]);
     if (gb.get('mark', gb.get('view', gb.get('cursor'))) === HOLE) goTo(gb, read(gb).mark.indexOf(COVERED));
     press(gb, 'A');
-    const { state, view, cursor, mark, mine, count } = read(gb), first = view[cursor], there = (j) => mark[j] !== HOLE;
+    const { state, view, cursor, mark, mine, count } = read(gb), first = view[cursor], there = (j: number) => mark[j] !== HOLE;
     check(state === PLAY || (state === WON && !gb.get('safe_left')), 'the game did not start'); // a small shape can open up all at once
     check(mine.filter(Boolean).length === mines, 'the number of mines is wrong');
     check(mark.filter((m) => m === HOLE).length === missing && goneFrom(shape).every((c) => mark[c] === HOLE) && !mine.some((m, c) => m && !there(c)), 'the holes are wrong');
@@ -204,7 +207,7 @@ for (const { shape, name } of DIFFERENT) test(`${name}: turning four times gets 
     }
     check(read(gb).view.join() === start.view.join(), `four turns ${dir} did not get back`);
     turnBy(gb, dir);
-    turnBy(gb, { up: 'down', down: 'up', left: 'right', right: 'left' }[dir]);
+    turnBy(gb, ({ up: 'down', down: 'up', left: 'right', right: 'left' } as const)[dir]);
     check(read(gb).view.join() === start.view.join(), `turning ${dir} and back did not get back`);
   }
   check(!read(gb).mark.includes(FLAGGED), 'holding B to turn also put up a flag');
@@ -212,7 +215,7 @@ for (const { shape, name } of DIFFERENT) test(`${name}: turning four times gets 
 
 // Puts a part-played board in the game. Some are ones nobody would reach, to run out of sprites:
 // every number showing, and wrong flags.
-function setBoard(gb, seed, i, pick) {
+function setBoard(gb: GameBoy, seed: number, i: number, pick: (n: number) => number) {
   const shape = gb.get('shape'), { mines } = SHAPES[shape], { mine, mark, count } = model.play(seed, pick(60), shape), state = [PLAY, PLAY, LOST, WON][pick(4)];
   let blown = 255;
   if (state === LOST) { const m = mine.flatMap((x, c) => (x ? [c] : [])); blown = m[pick(m.length)]; mark[blown] = OPENED; if (i % 4 === 0) mark[m[0]] = OPENED; }
@@ -228,7 +231,7 @@ function setBoard(gb, seed, i, pick) {
 }
 
 for (const level of LEVELS) for (let part = 0, { shape, name } = level; part < (DIFFERENT.includes(level) ? 2 : 1); part++) test(`${name}: any board is drawn right (${part + 1})`, async () => {
-  const gb = await boot(shape), rnd = random(part + shape * 2 + 1), pick = (n) => (rnd() * n) | 0, seen = new Set();
+  const gb = await boot(shape), rnd = random(part + shape * 2 + 1), pick = (n: number) => (rnd() * n) | 0, seen = new Set();
   let most = 0, slowest = 0;
   for (let i = 0; i < 60 || (seen.size < shapeOf(shape).poses.length && i < 200); i++) {
     setBoard(gb, shape * 10000 + part * 1000 + i, i, pick);
@@ -252,24 +255,26 @@ for (const level of LEVELS) for (let part = 0, { shape, name } = level; part < (
 
 // Every turn from every pose, frame by frame. Holding B gives the first four. Rolls only come from walking off an edge.
 for (const { shape, name } of DIFFERENT) for (const axis of [0, 1, 2]) test(`${name}: every frame of a turn is right (${['spin', 'tip', 'roll'][axis]})`, async () => {
-  const gb = await boot(shape), rnd = random(shape * 3 + axis + 50), pick = (n) => (rnd() * n) | 0, { poses } = shapeOf(shape), ways = [['left', 0], ['right', 1], ['up', 2], ['down', 3]];
-  const todo = new Map();
+  const gb = await boot(shape), rnd = random(shape * 3 + axis + 50), pick = (n: number) => (rnd() * n) | 0, { poses } = shapeOf(shape), ways: [Key, number][] = [['left', 0], ['right', 1], ['up', 2], ['down', 3]];
+  type Turn = { p: number; turn: number; dir?: Key; edges: [slot: number, dir: Key][] };
+  const todo = new Map<string, Turn>();
+  let last: Turn;
   poses.forEach((pose, p) => [axis * 2, axis * 2 + 1].forEach((turn) => {
     const way = ways.find((w) => w[1] === turn);
-    const edges = pose.steps.flatMap((d, slot) => d.flatMap((step, k) => (step.turns.length === 1 && step.turns[0] === turn ? [[slot, DIRS[k]]] : [])));
+    const edges = pose.steps.flatMap((d, slot) => d.flatMap((step, k): [number, Key][] => (step.turns.length === 1 && step.turns[0] === turn ? [[slot, DIRS[k]]] : [])));
     if (way || edges.length) todo.set(`${p},${turn}`, { p, turn, dir: way?.[0], edges });
   }));
   let count = 0, longest = 0, shortest = 99, started = 0, total = 0;
   for (let i = 0; todo.size || i < 12; i++) {
     // Go to the nearest pose with a turn that is still to be tried.
-    const from = gb.get('pose_number'), paths = [{ p: from, path: [] }], been = new Set([from]);
-    const wanted = (p) => [axis * 2, axis * 2 + 1].map((t) => `${p},${t}`).find((k) => todo.has(k));
-    let at = todo.size ? null : paths[0];
-    if (!at) for (const q of paths) { if (wanted(q.p)) { at = q; break; } for (const [dir, t] of ways) { const n = poses[q.p].next[t]; if (!been.has(n)) { been.add(n); paths.push({ p: n, path: [...q.path, dir] }); } } }
+    const from = gb.get('pose_number'), paths: { p: number; path: Key[] }[] = [{ p: from, path: [] }], been = new Set([from]);
+    const wanted = (p: number) => [axis * 2, axis * 2 + 1].map((t) => `${p},${t}`).find((k) => todo.has(k));
+    let at = paths[0];
+    if (todo.size) for (const q of paths) { if (wanted(q.p)) { at = q; break; } for (const [dir, t] of ways) { const n = poses[q.p].next[t]; if (!been.has(n)) { been.add(n); paths.push({ p: n, path: [...q.path, dir] }); } } }
     for (const dir of at.path) turnBy(gb, dir);
-    const key = wanted(at.p), it = todo.get(key) || last;
+    const key = wanted(at.p) ?? '', it = todo.get(key) || last!; // once every pose is done, the last one is tried again with more boards
     todo.delete(key);
-    var last = it; // eslint-disable-line no-var -- once every pose is done, the last one is tried again with more boards
+    last = it;
     if (gb.get('pose_number') !== it.p) continue;
     setBoard(gb, 9000 + shape * 1000 + axis * 100 + i, i, pick);
     if (gb.get('state') === PLAY) gb.set('state', READY); // so the clock does not change half way
@@ -280,11 +285,11 @@ for (const { shape, name } of DIFFERENT) for (const axis of [0, 1, 2]) test(`${n
     press(gb, 'select');
     if (byB) { gb.hold('B'); gb.frame(5); }
     const before = read(gb), wantedFrames = [0, 1, 2].map((step) => model.flatten(model.drawTurn(before, it.turn, step)));
-    const frames = [];
+    const frames: { at: number; pixels: Buffer }[] = [];
     let now = gb.pixels();
-    gb.hold(...(byB ? ['B', it.dir] : [edge[1]]));
+    gb.hold(...(byB ? ['B', it.dir!] as Key[] : [edge[1]]));
     for (let f = 0; f < 30; f++) {
-      if (f === 4) gb.hold(...(byB ? ['B'] : []));
+      if (f === 4) gb.hold(...(byB ? ['B'] as Key[] : []));
       gb.frame();
       const next = gb.pixels();
       if (!next.equals(now)) { frames.push({ at: f, pixels: next }); now = next; }
@@ -335,7 +340,7 @@ test('a hole does nothing: no opening, no flag', async () => {
   const gb = await boot(HOLES);
   goTo(gb, read(gb).mark.indexOf(HOLE));
   checkScreen(gb, 'on a hole');
-  for (const key of ['A', 'B']) press(gb, key);
+  for (const key of ['A', 'B'] as const) press(gb, key);
   check(gb.get('state') === READY && gb.get('flags') === 0 && read(gb).mark.filter((m) => m === HOLE).length === LEVELS[HOLES].missing, 'the hole changed');
   goTo(gb, read(gb).mark.indexOf(COVERED));
   press(gb, 'A');
@@ -412,7 +417,7 @@ for (const { shape, name } of DIFFERENT) test(`${name}: the mines go off nearest
     goTo(gb, mine.indexOf(true));
     if (mine[other] && other !== mine.indexOf(true)) gb.set('mark', FLAGGED, other), gb.set('flags', 1);
     const before = read(gb), pose = poseOf(before);
-    const seen = [];
+    const seen: number[] = [];
     gb.hold('A');
     let last = gb.pixels(), blown = 255, still = 0;
     for (let f = 0; f < 170; f++) {
@@ -449,7 +454,7 @@ test('SELECT hides numbers away from the cursor', async () => {
   press(gb, 'A');
   press(gb, 'select');
   check(gb.get('near_only') === 1, 'SELECT did nothing');
-  for (const dir of ['down', 'down', 'right', 'up']) { press(gb, dir); checkScreen(gb, `moved ${dir}`); }
+  for (const dir of ['down', 'down', 'right', 'up'] as const) { press(gb, dir); checkScreen(gb, `moved ${dir}`); }
   gb.shot('near_only');
 });
 

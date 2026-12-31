@@ -31,7 +31,7 @@ There are 17 levels: cubes, stairs, a jack, a temple and more.
 
 ## Build
 
-On a Mac or Linux with Node 22 or later, run `tools/setup.sh` once, then `make`. `make play` runs it in a browser, and `make test` plays it automatically.
+On a Mac or Linux with [Bun](https://bun.sh), run `tools/setup.sh` once, then `make`. `make play` runs it in a browser, and `make test` plays it automatically.
 
 ## License
 

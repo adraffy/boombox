@@ -1,4 +1,4 @@
-// Puts the big data from convert.mjs in the finished game: node addbanks.mjs game.gbc banks.bin
+// Puts the big data from convert.ts in the finished game: bun scripts/addbanks.ts game.gbc banks.bin
 // The compiler leaves everything after the first 16 KB empty. That is checked here.
 import { readFileSync, writeFileSync } from 'node:fs';
 

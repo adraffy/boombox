@@ -8,7 +8,7 @@
  * START deals again when a game is over, and goes to the next level before one begins. With B held, to the last one.
  *
  * Every shape but the plain cube can stand in several ways, or poses. A slot is a place in a pose, and
- * view[slot] is the cell there. Turning changes the pose and the view. The tables come from ../model.mjs.
+ * view[slot] is the cell there. Turning changes the pose and the view. The tables come from scripts/model.ts.
  */
 #include <rand.h>
 #include "game.h"
@@ -177,14 +177,14 @@ static void draw_bottom(void) {
 /* ---- Drawing the shape ---- */
 
 /* How each slot looks, times 8 or 2 to step through a table. The base looks leave out the picture.
- * convert.mjs puts these offsets in every square. */
+ * convert.ts puts these offsets in every square. */
 #define LOOK8 LOOKS
 #define BASE2 (LOOKS + 64)
 #define BASE8 (LOOKS + 128)
 static uint8_t close[CELLS];                          /* the cursor's cell and the ones next to it */
 static palette_color_t colours[32];
 
-/* How the colours change when a game is over. The same sums are in tinted, in model.mjs. */
+/* How the colours change when a game is over. The same sums are in tinted, in model.ts. */
 enum { TINT_NONE, TINT_RED, TINT_GREY, TINT_WON };
 static uint8_t tint_now, tint_shown;
 static uint8_t to_grey = 4;       /* how far the fade to grey has got, in quarters */

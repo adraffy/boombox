@@ -8,7 +8,7 @@
  * The tiles for the picture on show are never touched: the first and third pictures use
  * one part of video memory, and the second uses another.
  *
- * Each picture is in some bank of the cartridge, so this file has to be in the first 16 KB. addbanks.mjs checks that. */
+ * Each picture is in some bank of the cartridge, so this file has to be in the first 16 KB. addbanks.ts checks that. */
 #include "game.h"
 
 const turn_square_t *next_square;       /* where build_squares has got to */
