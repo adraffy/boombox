@@ -21,9 +21,11 @@ class Bank {
   known = new Map<string, number>();
   constructor() { this.number = banks.push(this); }
   // Adds data and says where it is. Data that is there already is not added again.
-  put(data: number[]): number {
+  // align is for data that has to start at a multiple of a number: the hardware copy needs 16.
+  put(data: number[], align = 1): number {
     const key = data.join();
-    if (!this.known.has(key)) { this.known.set(key, BANK_BYTES + this.bytes.length); for (const v of data) this.bytes.push(v); }
+    if (align > 1) while (this.bytes.length % align) this.bytes.push(0);
+    if (align > 1 || !this.known.has(key)) { this.known.set(key, BANK_BYTES + this.bytes.length); for (const v of data) this.bytes.push(v); }
     if (this.bytes.length > BANK_BYTES) throw new Error(`bank ${this.number} is too full`);
     return this.known.get(key)!;
   }
@@ -35,16 +37,17 @@ type Tile = { tile: number; attr: number };
 const tiles: number[][] = [], known = new Map<string, number>();
 const bytes = (rows: number[][]) => rows.flatMap((r) => [r.reduce((n, v) => (n << 1) | (v & 1), 0), r.reduce((n, v) => (n << 1) | (v >> 1), 0)]);
 // Finds or adds a tile for an 8x8 square of colour names. Mirrored squares share a tile.
-function tileFor(square: string[][]): Tile {
-  const used = [...new Set(square.flat())], palette = BG_PALETTES.findIndex((p) => used.every((c) => p.includes(c)));
+function tileFor(square: string[][], palettes = BG_PALETTES, to = tiles, where = known): Tile {
+  const used = [...new Set(square.flat())], palette = palettes.findIndex((p) => used.every((c) => p.includes(c)));
   if (palette < 0) throw new Error(`no palette has all of ${used}`);
-  const rows = square.map((r) => r.map((c) => BG_PALETTES[palette].indexOf(c)));
+  const rows = square.map((r) => r.map((c) => palettes[palette].indexOf(c)));
   const flips: [number, number[][]][] = [[0, rows], [0x20, rows.map((r) => [...r].reverse())], [0x40, [...rows].reverse()], [0x60, [...rows].reverse().map((r) => [...r].reverse())]];
-  for (const [flip, r] of flips) { const tile = known.get(r.join()); if (tile !== undefined) return { tile, attr: palette | flip }; }
-  known.set(rows.join(), tiles.length);
-  tiles.push(bytes(rows));
-  return { tile: tiles.length - 1, attr: palette };
+  for (const [flip, r] of flips) { const tile = where.get(r.join()); if (tile !== undefined) return { tile, attr: palette | flip }; }
+  where.set(rows.join(), to.length);
+  to.push(bytes(rows));
+  return { tile: to.length - 1, attr: palette };
 }
+const rowsOf = (names: string[]) => Array.from({ length: 8 }, (_, y) => names.slice(y * 8, y * 8 + 8));
 const letters = (picture: string, x0: number) => Array.from({ length: 8 }, (_, y) => Array.from({ length: 8 }, (_, x) => picture.split(' ')[y]?.[x - x0] || '.'));
 tileFor(letters('', 0).map((r) => r.map(() => D))); // tile 0 is blank
 const fontIndex = Array(64).fill(0);
@@ -105,7 +108,7 @@ function squaresOf(pose: Pose): Square[] {
 // so each pose has its own. They are sent when the shape stops there.
 function rimOf(pose: Pose, back: string) {
   const own: number[] = [], squares = pose.rim.map(([tx, ty]) => {
-    const names = model.rimSquare(pose, back, tx, ty), square = Array.from({ length: 8 }, (_, y) => names.slice(y * 8, y * 8 + 8)), before = tiles.length, { tile, attr } = tileFor(square);
+    const before = tiles.length, { tile, attr } = tileFor(rowsOf(model.rimSquare(pose, back, tx, ty)));
     if (tile < before && !own.includes(tile)) return { tile, attr, at: (ty - 2) * 32 + tx }; // one that is always there
     if (tile >= before) own.push(tile);
     return { own: own.indexOf(tile), attr, at: (ty - 2) * 32 + tx };
@@ -117,6 +120,34 @@ function rimOf(pose: Pose, back: string) {
 
 const shapes = SHAPES.map((_, i) => model.shapeOf(i)), different = [...new Set(shapes)], poses = different.flatMap((s) => s.poses);
 const poseSquares = poses.map(squaresOf);
+// A lost game never lights up a cell or hides a number, so it has no use for some tiles. Those get numbers next to each other, just
+// after the background's, and the rays go over them. They are put back when the next game starts.
+const LIT = BASES.indexOf('lit'), DOT = BASES.length + PIC('dot') - 1, needed = new Set(poseSquares.flat().flatMap((q) => q.table.flatMap((t, i) => (((i / BASES.length) | 0) !== LIT && i % BASES.length !== LIT && ((i / BASES.length) | 0) !== DOT ? [t.tile] : []))));
+const shapeOrder = Array.from({ length: tiles.length - textTiles }, (_, i) => textTiles + i), wanted = shapeOrder.filter((t) => needed.has(t)), spare = shapeOrder.filter((t) => !needed.has(t));
+const spareNow = new Set(spare.map((_, i) => textTiles + Math.min(128, wanted.length) + i));
+const newOrder = [...wanted.slice(0, 128), ...spare, ...wanted.slice(128)], newPlace = new Map(newOrder.map((t, i) => [t, textTiles + i])), oldTiles = [...tiles];
+newOrder.forEach((t, i) => { tiles[textTiles + i] = oldTiles[t]; });
+for (const [key, t] of known) known.set(key, newPlace.get(t) ?? t);
+for (const q of poseSquares.flat()) for (const t of q.table) t.tile = newPlace.get(t.tile) ?? t.tile;
+// The rays: a tile and its flips for every square of the screen, and then for each pose, the squares where they meet the shape.
+const rayTiles: number[][] = [], rayKnown = new Map<string, number>(), raySquare = (tx: number, ty: number) => rowsOf([...model.backArt(model.RAYS, tx, ty)].map((c) => model.BACK_INK[c]));
+const rayMap = Array.from({ length: 18 * 32 }, (_, i): Tile => (i % 32 < 20 ? tileFor(raySquare(i % 32, i >> 5), BG_PALETTES, rayTiles, rayKnown) : { tile: 0, attr: 0 }));
+// Some squares of the rays are always behind the shape, even in a turn. They need no tile.
+const raysSeen = new Set(poses.flatMap((pose) => {
+  const all = Array.from({ length: 18 * 20 }, (_, i) => i), hidden = [new Set([...poseSquares[poses.indexOf(pose)].map((q) => q.at + 64), ...pose.rim.map(([tx, ty]) => ty * 32 + tx)]), ...[0, 1, 2].flatMap((axis) => [1, 2, 3].map((step) => new Set(model.turnPicture(pose, axis, step).squares.map(({ tx, ty }) => ty * 32 + tx))))];
+  return all.map((i) => ((i / 20) | 0) * 32 + (i % 20)).filter((at) => hidden.some((h) => !h.has(at)));
+}));
+const rayNumber = new Map([...new Set([...raysSeen].map((at) => rayMap[at].tile))].sort((a, b) => a - b).map((t, i) => [t, i])), rayArt = [...rayNumber.keys()].map((t) => rayTiles[t]);
+interface RaySquare extends Tile { from: 'rays' | 'shape' | 'own'; at: number }
+const poseRays = poses.map((pose) => {
+  const own: number[][] = [], ownKnown = new Map<string, number>(), all = [...rayKnown].filter(([, t]) => rayNumber.has(t)), seen = new Map(all), kept = new Map([...known].filter(([, t]) => t < backFirst || (t >= textTiles && !spareNow.has(t))));
+  const squares = pose.rim.map(([tx, ty]): RaySquare => {
+    const names = rowsOf(model.rimSquare(pose, model.RAYS, tx, ty)), at = (ty - 2) * 32 + tx, none: number[][] = [];
+    for (const [from, where] of [['rays', seen], ['shape', kept]] as const) { const t = tileFor(names, BG_PALETTES, none, new Map(where)); if (!none.length) return { ...t, tile: from === 'rays' ? rayNumber.get(t.tile)! : t.tile, from, at }; none.pop(); }
+    return { ...tileFor(names, BG_PALETTES, own, ownKnown), from: 'own', at };
+  });
+  return { squares, tiles: own };
+});
 const poseRims = poses.map((pose) => model.BACK_NAMES.map((back) => (SHAPES.some((s, i) => s.back === back && shapes[i].poses.includes(pose)) ? rimOf(pose, back) : null)));
 
 /* ---- Sprites ---- */
@@ -152,7 +183,8 @@ const leaning: number[][] = [], leaningAt = [1, 2].flatMap((side) => [1, 2, 3, 4
   return { tile: leaning.push(tile) - 1, bank: 0, last: true };
 }));
 for (const at of leaningAt) if (at.last) at.tile += 256 - leaning.length;
-const inks = PICTURE_NAMES.map((p) => model.inkOf(p)), spritePalette = inks.map((ink) => (ink === 'white' ? 2 : ink === 'n9' ? 6 : +ink[1] - 1));
+// The explosion uses the palette of the 8, which turns red after a loss.
+const inks = PICTURE_NAMES.map((p) => model.inkOf(p)), RED_SPRITE = 7, spritePalette = inks.map((ink, i) => (PICTURE_NAMES[i] === 'blast' ? RED_SPRITE : ink === 'white' ? 2 : ink === 'n9' ? 6 : +ink[1] - 1));
 
 /* ---- Where tiles go in video memory ----
  * Bank 0, 0x9000: the shape's tiles, 0 to 127. 0x8800: text, more of the shape's tiles, and some leaning digits, 128 to 255.
@@ -165,6 +197,11 @@ const isMore = (tile: number) => tile >= leaningFirst, more = tiles.slice(leanin
 console.log(`boombox: ${textTiles} text tiles, ${shapeTiles} for the shapes, ${sprites.length} + ${leaning.length} + ${blastTiles.length} for sprites, ${more.length} in the spare place`);
 const RIM_FIRST = MORE_FIRST + more.length, RIM_TILES = Math.max(...poseRims.flat().map((r) => r?.tiles.length || 0));
 console.log(`boombox: up to ${RIM_TILES} for the squares round a shape, and room for ${128 - RIM_FIRST}`);
+// The squares where the rays meet the shape go in the usual place for those, and any that do not fit go after the rays.
+const RIM_ROOM = 128 - RIM_FIRST, RAY_FIRST = 128 + textTiles, RIM_MORE_FIRST = RAY_FIRST + rayArt.length, RAY_RIM_TILES = Math.max(...poseRays.map((r) => r.tiles.length));
+const RAY_ROOM = Math.min(spare.length, leaningFirst - RAY_FIRST), RAYS_IN_ALL = rayArt.length + Math.max(0, RAY_RIM_TILES - RIM_ROOM);
+console.log(`boombox: after a loss, ${rayArt.length} for the rays and up to ${RAY_RIM_TILES} where they meet the shape: ${RAYS_IN_ALL}, and room for ${RAY_ROOM}`);
+if (RAYS_IN_ALL > RAY_ROOM) throw new Error('too many tiles for the rays');
 if (RIM_FIRST + RIM_TILES > 128 || blastTiles.length > 128 - FIRST_PART || sprites.length > SECOND_TILE) throw new Error('too many tiles');
 const placed = Array.from({ length: 256 }, () => Array(16).fill(0));
 tiles.forEach((t, i) => { if (!isMore(i)) placed[place(i)] = t; });
@@ -231,7 +268,8 @@ while (left.size) {
 const BASE2 = 64, BASE8 = 128, MAP_TILES = 0xd800; // the same as in game.h
 let bank: Bank | null = null;
 const poseAt = poses.map((pose, p) => {
-  const home = different.find((s) => s.poses.includes(pose))!, squares = poseSquares[p];
+  const home = different.find((s) => s.poses.includes(pose))!, squares = poseSquares[p], blocks = model.blocksOf(pose);
+  const rayRim = ({ from, tile, attr }: RaySquare) => (from === 'rays' ? [RAY_FIRST + tile, attr] : from === 'shape' ? [place(tile), attr | (isMore(tile) ? 8 : 0)] : tile < RIM_ROOM ? [RIM_FIRST + tile, attr | 8] : [RIM_MORE_FIRST + tile - RIM_ROOM, attr]);
   const write = (to: Bank) => {
     const slots = Array.from({ length: pose.full }, (_, s) => s);
     const kind = pose.faces.slice(0, pose.seen).map(({ side }, s) => (side ? side + 1 : s < pose.full && model.fitsOnes(pose)[s] ? 1 : 0));
@@ -244,20 +282,41 @@ const poseAt = poses.map((pose, p) => {
       ...placedPictures.slice(p * 3 * TURN_STEPS, (p + 1) * 3 * TURN_STEPS).flatMap((t) => [t.bank, t.count, ...word(t.squares), ...word(t.x), ...word(t.y)]),
       ...poseRims[p].flatMap((r) => (r ? [r.squares.length, r.tiles.length,
         ...word(to.put(r.squares.flatMap((q) => (q.own !== undefined ? [RIM_FIRST + q.own, q.attr | 8, ...word(MAP_TILES + q.at)] : [place(q.tile!), q.attr | (isMore(q.tile) ? 8 : 0), ...word(MAP_TILES + q.at)])))),
-        ...word(to.put(r.tiles.flat()))] : [0, 0, 0, 0, 0, 0]))];
+        ...word(to.put(r.tiles.flat()))] : [0, 0, 0, 0, 0, 0])),
+      poseRays[p].squares.length, poseRays[p].tiles.length,
+      ...word(to.put(poseRays[p].squares.flatMap((q) => [...rayRim(q), ...word(MAP_TILES + q.at)]))), ...word(to.put(poseRays[p].tiles.flat())),
+      blocks.length, ...word(to.put(blocks.flatMap((b) => [...b.map((v) => v + (model.N - 1) / 2), ...[0, 1, 2].map((side) => pose.slotAt.get(model.add(b, model.NORMALS[side], 0.5).join()) ?? 255)]))),
+      ...word(to.put(pose.faces.map((f) => blocks.findIndex((b) => b.join() === f.block.join()))))];
     return { bank: to.number, at: to.put(record), home };
   };
   try { if (!bank) throw 0; const copy = Object.assign(Object.create(Bank.prototype), { number: bank.number, bytes: [...bank.bytes], known: new Map(bank.known) }); write(copy); } catch { bank = new Bank(); }
   return write(bank);
 });
-// Backgrounds: a map for rows 2 to 17 of the screen, laid out like MAP_TILES, then rows 0 and 1, then the tiles.
+// The burst: a tile and its colours for every square there can be. First 4 x 256 bytes of tiles, one lot for each kind of square, and then
+// the same for the colours. The place in a lot is 16 times what is in the upper half, plus what is in the lower.
+function burstTables() {
+  const art: number[][] = [], artKnown = new Map<string, number>(), ways = Array(2048).fill(0);
+  tileFor(Array.from({ length: 8 }, () => Array(8).fill(D)), model.BURST_PALETTES, art, artKnown);
+  for (let kind = 0; kind < 4; kind++) for (let upper = 0; upper < model.THINGS; upper++) for (let lower = 0; lower < model.THINGS; lower++) {
+    const { tile, attr } = tileFor(rowsOf(model.burstSquare(kind, upper, lower)), model.BURST_PALETTES, art, artKnown), at = kind * 256 + upper * 16 + lower;
+    ways[at] = 128 + tile; ways[at + 1024] = attr | 8;
+  }
+  if (art.length > 110) throw new Error('too many tiles for the burst');
+  console.log(`boombox: ${art.length} tiles for the burst`);
+  if (backBank.put(ways) !== 0x4000) throw new Error('burst_asm.s needs these at the start of the bank');
+  return { count: art.length, at: backBank.put(art.flat(), 16) };
+}
+// Backgrounds: a map for rows 2 to 17 of the screen, laid out like MAP_TILES, and its colours, then the same for rows 0 and 1, then the tiles.
+const backBank = new Bank(), burst = burstTables(), none = (rows: number) => Array(rows * 32).fill(0);
 const backs = model.BACK_NAMES.map((name) => {
   const { tiles: art, at } = model.BACKDROPS[name], tileAt = (tx: number, ty: number) => (tx < 20 && at(tx, ty) ? place(backFirst + at(tx, ty) - 1) : place(0));
   const rows = (from: number, to: number) => Array.from({ length: (to - from) * 32 }, (_, i) => tileAt(i % 32, from + (i >> 5)));
   const inkNumber = (c: string) => BG_PALETTES[0].indexOf(model.BACK_INK[c]);
   if (art.length > model.BACK_TILES) throw new Error(`the background ${name} has too many tiles`);
-  return [rows(2, 18), rows(0, 2), fill(art.map((t) => bytes(t.split(' ').map((r) => [...r].map(inkNumber)))), model.BACK_TILES, Array(16).fill(0)).flat()].map((data) => first.put(data));
+  return [rows(2, 18), none(16), rows(0, 2), none(2), fill(art.map((t) => bytes(t.split(' ').map((r) => [...r].map(inkNumber)))), model.BACK_TILES, Array(16).fill(0)).flat()].map((data) => backBank.put(data));
 });
+const rayPlaces = rayMap.map((t) => RAY_FIRST + (rayNumber.get(t.tile) ?? 0)), rayColours = rayMap.map((t) => t.attr), rayTilesAt = backBank.put(rayArt.flat(), 16);
+backs.push([...[rayPlaces.slice(64), rayColours.slice(64), rayPlaces.slice(0, 64), rayColours.slice(0, 64)].map((data) => backBank.put(data)), 0]); // these tiles are sent in another way
 const nearAt = different.map((s) => { const data = s.near.flatMap((n) => fill(n, NEAR, 255)); const to = first.bytes.length + data.length > BANK_BYTES ? bank! : first; return { bank: to.number, at: to.put(data) }; });
 
 /* ---- Output ---- */
@@ -278,7 +337,11 @@ put('blast_y', blastAt.map((p) => p[1]), 'int8_t');
 put('covered_colour', faces.flatMap((f) => [0, 1, 2].map((side) => rgb(model.faceColour(f, side, false)))), 'uint16_t');
 put('open_colour', faces.flatMap((f) => [0, 1, 2].map((side) => rgb(model.faceColour(f, side, true)))), 'uint16_t');
 put('sprite_colours', SPRITE_PALETTES.flat().map((c) => rgb(model.colourOf(c))), 'uint16_t');
-put('greys', Array.from({ length: 31 }, (_, light) => rgb([light, light, light + 1])), 'uint16_t');
+put('embers', Array.from({ length: model.GLOWS * 32 }, (_, i) => rgb(model.ember(i & 31, i >> 5))), 'uint16_t');
+put('burst_colours', model.BURST_PALETTES.flat().map((c) => [D, 'n1', 'in', 'Ct', 'Rt', 'Cl', 'Rl', 'Cr', 'Rr'].indexOf(c)));
+put('burst_spread', model.BURST_ROWS.flatMap((row) => model.SPREAD[row])); // four for each picture
+put('spark_x', model.SPARKS.map((p) => p[0]), 'int8_t');
+put('spark_y', model.SPARKS.map((p) => p[1]), 'int8_t');
 put('turn_faces', model.TURN_FACES.flat());
 put('turn_palettes', model.TURN_PALETTES.flat().map((c) => [D, 'n1', 'C0', 'R0', 'C1', 'R1', 'C2', 'R2'].indexOf(c)));
 put('turn_side', plans.flatMap((p) => [0, 1, 2].map((i) => p.order[i] ?? 0)));
@@ -286,7 +349,7 @@ put('turn_colour', plans.flatMap((p) => [0, 1, 2].flatMap((i) => faces.flatMap((
 put('poses', poseAt.map((p) => `{${p.bank},(const pose_t *)${p.at}}`), 'pose_at_t');
 const gone: number[] = [], goneAt = SHAPES.map((_, i) => gone.push(...model.goneFrom(i), 255) - model.goneFrom(i).length - 1);
 put('gone', gone); // for each level, the cells that are always missing, then 255
-put('backdrops', backs.map(([map, top, art]) => `{(const uint8_t *)${map},(const uint8_t *)${top},(const uint8_t *)${art}}`), 'backdrop_t');
+put('backdrops', backs.map((to) => `{${to.map((at) => `(const uint8_t *)${at}`)}}`), 'backdrop_t');
 put('shapes', SHAPES.map((s, i) => { const d = different.indexOf(shapes[i]); return `{"${s.name.padEnd(7)}",${s.mines},${s.holes || 0},${model.BACK_NAMES.indexOf(s.back)},gone+${goneAt[i]},${shapes[i].cells},${sum(different.slice(0, d).map((g) => g.poses.length))},${nearAt[d].bank},(const uint8_t *)${nearAt[d].at}}`; }), 'shape_t');
 
 const defines = { TILE_BLANK: place(0), SPRITE_TILE_COUNT: sprites.length, BLAST_TILE_COUNT: blastTiles.length, MORE_FIRST, MORE_TILE_COUNT: more.length + 1, TILE_BANK: first.number,
@@ -295,7 +358,10 @@ const defines = { TILE_BLANK: place(0), SPRITE_TILE_COUNT: sprites.length, BLAST
   HIDDEN_COL: model.HIDDEN_AT.col, HIDDEN_WIDTH: hidden.length, CLEAR_WIDTH: clear.length, SPRITE_WHITE_POLE: whitePole, SPRITE_CURSOR: cursorFirst, BACK_FIRST: place(backFirst), BACK_TILES: model.BACK_TILES, BACK_COUNT: model.BACK_NAMES.length, RIM_FIRST, ICON_FLAG: place(iconFlag.tile), ICON_FLAG_ATTR: iconFlag.attr,
   TURN_STEPS, TURN_COLOURS: model.TURN_PALETTES.length * 4, FIRST_PART, SECOND_TILE,
   COLOUR_BACK: rgb(model.colourOf(D)), COLOUR_ONE: rgb(model.colourOf('n1')), COLOUR_RED: rgb(model.colourOf('n3')), COLOUR_WHITE: rgb(model.colourOf('white')),
-  BACK_RED: rgb(model.RED_BACK), BACK_GREY: rgb(model.GREY_BACK), BACK_WON: rgb(model.WON_BACK),
+  BACK_RED: rgb(model.RED_BACK), BACK_EMBER: rgb(model.EMBER_BACK), COLOUR_MINE: rgb(model.EMBER_MINE), COLOUR_BLAST: rgb(model.EMBER_BLAST), HEATS: model.HEATS, COLOUR_YELLOW: rgb(model.colourOf('yellow')), COLOUR_IDLE: rgb(model.colourOf('idle')), CURSOR_COLOUR: SPRITE_PALETTES[0].indexOf('yellow'), COLOUR_EIGHT: rgb(model.colourOf('n8')), COLOUR_IN: rgb(model.colourOf('in')),
+  GLOWS: model.GLOWS, RED_SPRITE, BURST_PICTURES: model.BURST_ROWS.length, BURST_OUT: model.BURST_OUT, SPARKS: model.SPARKS.length, BURST_TILE_COUNT: burst.count, BLOCKS: Math.max(...poses.map((p) => p.blocks.length)),
+  BACK_BANK: backBank.number, BACK_RAYS: model.BACK_NAMES.length, RAY_FIRST, RAY_TILE_COUNT: rayArt.length, RAYS_IN_ALL, RIM_ROOM, RIM_MORE_FIRST,
+  BACK_WON: rgb(model.WON_BACK),
   ...Object.fromEntries(model.TURNS.map((t, i) => [t, i])) };
 mkdirSync(outDir, { recursive: true });
 writeFileSync(`${outDir}/art.h`, `/* Generated from scripts/model.ts. Do not edit. */
@@ -307,6 +373,8 @@ ${Object.entries(defines).map(([k, v]) => `#define ${k} ${v}`).join('\n')}
 #define sprite_tiles ((const uint8_t *)${spriteTilesAt})
 #define blast_tiles ((const uint8_t *)${blastTilesAt})
 #define more_tiles ((const uint8_t *)${moreTilesAt})
+#define burst_tiles ((const uint8_t *)${burst.at})      /* in BACK_BANK, and so are the next one and the backdrops */
+#define ray_tiles ((const uint8_t *)${rayTilesAt})
 /* convert.ts writes these byte by byte, so change it too. */
 typedef struct { uint8_t a, b; const uint8_t *table; uint8_t *to; } square_t;   /* see draw_asm.s */
 typedef struct { uint8_t tile, colours; uint8_t *to; } rim_square_t;
@@ -314,6 +382,7 @@ typedef struct { uint8_t count, tile_count; const rim_square_t *squares; const u
 typedef struct { uint8_t slots[3]; const uint8_t *ways; uint8_t skip; } turn_square_t;
 typedef struct { uint8_t bank, count; const turn_square_t *squares; const uint8_t *x, *y; } turn_picture_t;
 typedef struct { uint8_t slot, turn[2]; } step_t;
+typedef struct { uint8_t at[3], slot[3]; } block_t;   /* where it is, 0 to 3 each way, and the slots on its top, left and right, or 255 */
 typedef struct {
     uint8_t full, seen;            /* slots you can see all of come first, then those you can see part of */
     uint8_t next[6];               /* the pose after each turn */
@@ -323,10 +392,13 @@ typedef struct {
     uint8_t square_count;
     const uint8_t *x, *y, *kind;   /* kind: 0 top, 1 top with room for a 1 in the background, 2 left, 3 right */
     turn_picture_t pictures[${3 * TURN_STEPS}];
-    rim_t rims[${model.BACK_NAMES.length}];                 /* the squares round the shape, for each background */
+    rim_t rims[${model.BACK_NAMES.length + 1}];                 /* the squares round the shape, for each background. The rays are last */
+    uint8_t block_count;
+    const block_t *blocks;         /* from back to front */
+    const uint8_t *block_of;       /* the block that each slot is on */
 } pose_t;
 typedef struct { uint8_t bank; const pose_t *pose; } pose_at_t;
-typedef struct { const uint8_t *map, *top, *tiles; } backdrop_t;   /* in TILE_BANK */
+typedef struct { const uint8_t *map, *colours, *top, *top_colours, *tiles; } backdrop_t;
 typedef struct { char name[8]; uint8_t mines, holes, back; const uint8_t *gone; uint8_t cells, first_pose, near_bank; const uint8_t *near; } shape_t;
 ${arrays.map(([type, name]) => `extern const ${type} ${name}[];`).join('\n')}
 #endif

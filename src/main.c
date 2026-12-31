@@ -4,7 +4,7 @@
  * A opens a cell. On an open number with enough flags, it opens the rest round it.
  * B, tapped, puts up or takes down a flag. B, held, with the D-pad turns the shape.
  * SELECT hides the numbers that are not next to the cursor.
- * Once a game is over there is no cursor, and the D-pad turns the shape without B.
+ * Once a game is over the D-pad turns the shape without B.
  * START deals again when a game is over, and goes to the next level before one begins. With B held, to the last one.
  *
  * Every shape but the plain cube can stand in several ways, or poses. A slot is a place in a pose, and
@@ -17,10 +17,10 @@
 /* ---- Tuning ---- */
 #define REPEAT_FIRST 14   /* frames before a held direction repeats */
 #define REPEAT_NEXT  6    /* and between repeats */
-#define BLAST_FIRST  14   /* frames to look at the mine you hit before the others go off */
-#define BLAST_NEXT   7    /* and between those */
-#define BLAST_MOST   6    /* how many others go off */
-#define FADE_FRAMES  4    /* for each of the four steps to grey */
+#define BLAST_FRAMES 10   /* to look at the mine you hit before the others blink */
+#define BLINK_FRAMES 5    /* for each red or white, and drawing it takes one or two more */
+#define BLINKS       2
+#define GLOW_FRAMES  9    /* for each step as the embers dim and brighten */
 
 #define NONE 255
 #define BLAST_TILE FIRST_PART     /* in bank 1, just past the turning shape's tiles */
@@ -36,7 +36,10 @@ uint8_t view[CELLS], facing[6];
 uint8_t mark[CELLS], mine[CELLS], count[CELLS];   /* by cell, not by slot */
 uint8_t frames_to_draw, busy;
 uint8_t shape, cells, mines;
-uint8_t exploding;                /* while the mines go off, after you hit one */
+uint8_t exploding;                /* when you have just hit a mine, until the burst is over */
+uint8_t blink;                    /* when the mines are white for a moment, before the burst */
+uint8_t glow, heat = HEATS;       /* see game.h */
+uint8_t glow_left = GLOW_FRAMES;  /* until the next step */
 uint8_t near[CELLS * NEAR];       /* the cells that touch each cell, then NONE */
 uint8_t pose_number, pose_bank;
 const pose_t *pose;
@@ -103,24 +106,41 @@ static void bottom_text(uint8_t x, const char *s) {
 }
 
 /* ---- The background ----
- * Each level has one: a few tiles, and a map that says where they go. The shape's squares are put over it. */
-static const backdrop_t *back;
-static const backdrop_t *back_shown;      /* the one whose tiles are in video memory */
-static const backdrop_t *back_on[2];      /* the one that rows 0 and 1 of each screen have */
+ * Each level has one: a few tiles, and a map that says where they go. The shape's squares are put over it.
+ * After a loss there are rays instead. They have many more tiles, which go over some that only a game still going needs. */
+static uint8_t back;                      /* its number in backdrops */
+static backdrop_t backdrop;               /* and what is there */
+static uint8_t back_shown = NONE;         /* the level's one whose tiles are in video memory */
+static uint8_t rays_ready;                /* whether the tiles of the rays are there too */
+static uint8_t back_on[2] = { NONE, NONE };   /* the one that rows 0 and 1 of each screen have */
 static uint8_t back_gap;                  /* its tile where the second digit of the mines left goes */
 
-void fill_back(void) {
-    SWITCH_ROM(TILE_BANK);
-    memcpy(MAP_TILES, back->map, MAP_SIZE);
+static void set_back(uint8_t number) {
+    back = number;
+    memcpy(&backdrop, backdrops + number, sizeof(backdrop));
+}
+
+void fill_back(uint8_t *attrs) {
+    SWITCH_ROM(BACK_BANK);
+    memcpy(MAP_TILES, backdrop.map, MAP_SIZE);
+    memcpy(attrs, backdrop.colours, MAP_SIZE);
 }
 
 static void fill_top(void) {
-    uint8_t old = CURRENT_BANK;
-    SWITCH_ROM(TILE_BANK);
-    back_gap = back->top[32 + 3];
-    set_tiles(0, 0, 20, 1, screen, back->top);
-    set_tiles(0, 1, 1, 1, screen, back->top + 32);
-    set_tiles(2, 1, 18, 1, screen, back->top + 34);
+    uint8_t old = CURRENT_BANK, attrs[40];
+    SWITCH_ROM(BACK_BANK);
+    back_gap = backdrop.top[32 + 3];
+    memcpy(attrs, backdrop.top_colours, 20);
+    memcpy(attrs + 20, backdrop.top_colours + 32, 20);
+    attrs[20 + 1] = ICON_FLAG_ATTR;
+    attrs[20 + 2] = attrs[20 + 16] = attrs[20 + 17] = attrs[20 + 18] = 0;
+    if (mines - flags > 9) attrs[20 + 3] = 0;           /* the flags cannot change after a loss, and only the rays have colours */
+    VBK_REG = VBK_ATTRIBUTES;
+    set_tiles(0, 0, 20, 2, screen, attrs);
+    VBK_REG = VBK_TILES;
+    set_tiles(0, 0, 20, 1, screen, backdrop.top);
+    set_tiles(0, 1, 1, 1, screen, backdrop.top + 32);
+    set_tiles(2, 1, 18, 1, screen, backdrop.top + 34);
     SWITCH_ROM(old);
 }
 
@@ -146,7 +166,7 @@ void draw_top(void) {
 
 static uint8_t behind;            /* how many cells next to the cursor's are out of view */
 
-static void draw_bottom(void) {
+void draw_bottom(void) {
     uint8_t *to = BOTTOM_LINE + 1, percent;
     if (state >= STATE_WON) {
         bottom_text(14, "START");
@@ -185,41 +205,43 @@ static uint8_t close[CELLS];                          /* the cursor's cell and t
 static palette_color_t colours[32];
 
 /* How the colours change when a game is over. The same sums are in tinted, in model.ts. */
-enum { TINT_NONE, TINT_RED, TINT_GREY, TINT_WON };
-static uint8_t tint_now, tint_shown;
-static uint8_t to_grey = 4;       /* how far the fade to grey has got, in quarters */
-static palette_color_t sprite_now[32];
+enum { TINT_NONE, TINT_LOST, TINT_WON };
+static uint8_t tint_now;
+static uint8_t look_shown;        /* the tint and heat that the sprites on show have */
+palette_color_t sprite_now[32];
 
 static uint8_t part_way(uint8_t from, uint8_t to) {
-    return (uint8_t)(from * (4 - to_grey) + to * to_grey) >> 2;
+    return (uint8_t)(from * (HEATS - heat) + to * heat) >> 2;
 }
 
-void tint(palette_color_t *c, uint8_t n) {
-    static const uint16_t backs[] = { COLOUR_BACK, BACK_RED, BACK_GREY, BACK_WON };
-    uint8_t r, g, b, light;
-    uint16_t from;
+void tint(palette_color_t *c, uint8_t n, uint8_t level) {
+    uint8_t r, g, b;
+    uint16_t from, to;
     if (tint_now == TINT_NONE) return;
     for (; n; n--, c++) {
         from = *c;
-        if (from == COLOUR_BACK) {
-            from = backs[tint_now];
-            if (tint_now != TINT_GREY || to_grey == 4) { *c = from; continue; }
-            *c = RGB(part_way(BACK_RED & 31, BACK_GREY & 31), part_way((BACK_RED >> 5) & 31, (BACK_GREY >> 5) & 31), part_way(BACK_RED >> 10, BACK_GREY >> 10));
+        if (tint_now == TINT_WON) {
+            if (from == COLOUR_BACK) *c = BACK_WON;
             continue;
         }
-        if (tint_now != TINT_GREY || from == COLOUR_RED || from == COLOUR_WHITE) continue;
+        to = 0;
+        if (from == COLOUR_BACK) { from = BACK_RED; to = BACK_EMBER; }
+        else if (from == COLOUR_RED) to = COLOUR_MINE;
+        else if (from == COLOUR_EIGHT) { from = COLOUR_RED; to = COLOUR_BLAST; }
+        else if (from == COLOUR_WHITE || from == COLOUR_YELLOW) continue;
         r = (uint8_t)from & 31;
         b = (uint8_t)(from >> 8);
         g = ((b & 3) << 3) | ((uint8_t)from >> 5);
         b >>= 2;
-        light = (uint16_t)(r * 5 + g * 9 + b * 2) >> 4;
-        if (to_grey != 4) *c = RGB(part_way(r, light), part_way(g, light), part_way(b, light + 1));
-        else *c = greys[light];
+        if (!to) to = embers[(uint8_t)(level << 5) + (uint8_t)((uint16_t)(r * 5 + g * 9 + b * 2) >> 4)];
+        if (!heat) *c = from;
+        else if (heat == HEATS) *c = to;
+        else *c = RGB(part_way(r, (uint8_t)to & 31), part_way(g, (uint8_t)(to >> 5) & 31), part_way(b, (uint8_t)(to >> 10)));
     }
 }
 
 /* The colours are changed before they are shared out, since there are far fewer of them then. */
-static void make_colours(void) {
+static void make_colours(uint8_t level) {
     uint8_t side, face;
     palette_color_t named[8], *covered = named, *open = named + 3, back, one;
     palette_color_t *c = colours;
@@ -230,7 +252,8 @@ static void make_colours(void) {
     }
     named[6] = COLOUR_BACK;
     named[7] = COLOUR_ONE;
-    tint(named, 8);
+    tint(named, 6, level);
+    tint(named + 6, 2, 0);
     back = named[6];
     one = named[7];
     for (side = 0; side < 3; side++) {
@@ -240,12 +263,14 @@ static void make_colours(void) {
         *c++ = back; *c++ = covered[0]; *c++ = covered[side]; *c++ = open[side];
         *c++ = back; *c++ = open[0];    *c++ = covered[side]; *c++ = open[side];
     }
-    *c++ = back; *c++ = covered[1]; *c++ = open[1]; *c++ = COLOUR_RED;
+    *c++ = back; *c++ = covered[1]; *c++ = open[1]; *c = COLOUR_RED;
+    tint(c, 1, 0);
 }
 
-static void make_sprite_colours(void) {
+void make_sprite_colours(void) {
     memcpy(sprite_now, sprite_colours, sizeof(sprite_now));
-    tint(sprite_now, 32);
+    tint(sprite_now, 32, 0);
+    if (state <= STATE_PLAY && mark[view[cursor]] == HOLE) sprite_now[CURSOR_COLOUR] = COLOUR_IDLE;     /* A and B do nothing there */
 }
 
 uint8_t open_here;
@@ -266,19 +291,18 @@ uint8_t picture_in(uint8_t id, uint8_t is_close) {
     if (m == FLAGGED) return (state == STATE_LOST && !mine[id]) ? PIC_CROSS : PIC_FLAG;
     if (state == STATE_LOST && mine[id]) {
         open_here = 1;
-        return PIC_MINE;
+        return blink ? PIC_BOOM : PIC_MINE;
     }
     return 0;
 }
 
-/* 0 top, 1 left, 2 right */
-static uint8_t side_of(uint8_t slot) {
+uint8_t side_of(uint8_t slot) {
     uint8_t kind = pose->kind[slot];
     return kind ? kind - 1 : 0;
 }
 
-static OAM_item_t *place_cursor(OAM_item_t *obj) {
-    uint8_t i, piece = side_of(cursor) << 2, x = pose->x[cursor], y = pose->y[cursor];
+static OAM_item_t *place_cursor(OAM_item_t *obj, uint8_t slot) {
+    uint8_t i, piece = side_of(slot) << 2, x = pose->x[slot], y = pose->y[slot];
     for (i = 0; i < 4; i++, piece++, obj++) {
         obj->y = y + cursor_y[piece];
         obj->x = x + cursor_x[piece];
@@ -288,17 +312,18 @@ static OAM_item_t *place_cursor(OAM_item_t *obj) {
     return obj;
 }
 
-/* The mine you hit: a red cell with a white explosion, if it is in view. */
-static OAM_item_t *place_blast(OAM_item_t *obj) {
+/* The mine you hit: a red cell with a white explosion, and the cursor round it. */
+OAM_item_t *place_blast(OAM_item_t *obj) {
     uint8_t s, i, side;
     for (s = 0; s < pose->full; s++) {
         if (view[s] != blown) continue;
+        obj = place_cursor(obj, s);
         side = side_of(s);
         for (i = blast_first[side]; i < blast_first[side + 1]; i++, obj++) {
             obj->y = pose->y[s] + blast_y[i];
             obj->x = pose->x[s] + blast_x[i];
             obj->tile = BLAST_TILE + i;
-            obj->prop = S_BANK | 2;
+            obj->prop = S_BANK | RED_SPRITE;
         }
     }
     return obj;
@@ -319,10 +344,10 @@ static void look_at_slots(void) {
     }
     close[here] = 1;
 
-    /* The cursor comes first, so it is in front. There is none once a game is over, and then the explosion
-     * comes first: the hardware shows only ten sprites on a line, and it should not be the one to miss a piece. */
+    /* The cursor comes first, so it is in front. After a loss it stays on the mine you hit, and the explosion is next:
+     * the hardware shows only ten sprites on a line, and it should not be the one to miss a piece. */
     if (state == STATE_LOST) obj = place_blast(obj);
-    else if (state != STATE_WON) obj = place_cursor(obj);
+    else if (state != STATE_WON) obj = place_cursor(obj, cursor);
 
     for (s = 0; s < seen; s++) {
         id = *views++;
@@ -377,10 +402,9 @@ static void clear_map(void) {
     const rim_square_t *r;
     uint8_t n;
     uint8_t *to;
-    fill_back();
+    fill_back(MAP_ATTRS);
     SWITCH_ROM(pose_bank);
-    memset(MAP_ATTRS, 0, MAP_SIZE);
-    rim = pose->rims + shapes[shape].back;
+    rim = pose->rims + back;
     for (r = rim->squares, n = rim->count; n; n--, r++) {
         to = r->to;
         *to = r->tile;
@@ -413,101 +437,128 @@ void release_sprites(void) {
     while ((uint8_t)sys_time == now) ;
 }
 
+#define TILE_AT(n) (uint8_t *)(0x8000 + (n) * 16)
+
+/* Puts the tiles of the rays in, or the ones that were there before. That is too much to do along with everything else, and
+ * the squares on show may be using them, so the screen is dark for a frame. */
+static void swap_tiles(void) {
+    static const palette_color_t dark[32];
+    vsync();
+    LCDC_REG &= ~LCDCF_OBJON;
+    rays_ready = !rays_ready;
+    SWITCH_ROM(rays_ready ? BACK_BANK : TILE_BANK);
+    if (rays_ready) send(VBK_TILES, TILE_AT(RAY_FIRST), ray_tiles, RAY_TILE_COUNT);
+    else send(VBK_TILES, TILE_AT(RAY_FIRST), bg_tiles + RAY_FIRST * 16, RAYS_IN_ALL);
+    set_bkg_palette(0, 8, dark);
+    SWITCH_ROM(pose_bank);
+    read_keys();
+}
+
 /* Draws everything on the hidden map, then swaps maps, sprites and colours together. */
 static void show(void) {
-    uint8_t began = (uint8_t)sys_time;
+    uint8_t began = (uint8_t)sys_time, wanted = state == STATE_LOST && !exploding ? BACK_RAYS : shapes[shape].back, new_tiles, look;
     DISABLE_OAM_DMA;              /* keep the old sprites on show until the new picture is ready */
+    if (back != wanted) {
+        set_back(wanted);
+        clear_map();
+    }
     look_at_slots();
     memcpy(BOTTOM_LINE, bottom_tiles, sizeof(bottom_tiles));
     memcpy(BOTTOM_LINE + TO_ATTRS, bottom_attrs, sizeof(bottom_attrs));
     build_map(pose->squares, pose->square_count);
-    tint_now = state == STATE_WON ? TINT_WON : state != STATE_LOST ? TINT_NONE : exploding ? TINT_RED : TINT_GREY;
-    make_colours();
-    if (tint_now != tint_shown) make_sprite_colours();
+    tint_now = state == STATE_WON ? TINT_WON : state == STATE_LOST ? TINT_LOST : TINT_NONE;
+    heat = exploding ? 0 : HEATS;
+    look = (uint8_t)(tint_now << 4) | heat;
+    if (state <= STATE_PLAY && mark[view[cursor]] == HOLE) look |= 128;
+    if (burst) look_shown = NONE;           /* it changes them too */
+    make_colours(glow);
+    if (look != look_shown) make_sprite_colours();
     screen = hidden_screen();
     draw_top();
     draw_bottom();
-    if (back != back_shown) {
-        SWITCH_ROM(TILE_BANK);
-        memcpy(BACK_WAITING, back->tiles, BACK_TILES * 16);
+    new_tiles = back != back_shown && back != BACK_RAYS;
+    if (new_tiles) {
+        SWITCH_ROM(BACK_BANK);
+        memcpy(BACK_WAITING, backdrop.tiles, BACK_TILES * 16);
         SWITCH_ROM(pose_bank);
+        back_shown = back;
     }
+    if (rays_ready ? state != STATE_LOST : back == BACK_RAYS) swap_tiles();
     release_sprites();
     send(VBK_TILES, screen + 64, MAP_TILES, MAP_SIZE / 16);
     send(VBK_ATTRIBUTES, screen + 64, MAP_ATTRS, MAP_SIZE / 16);
-    if (back != back_shown) send(VBK_TILES, (uint8_t *)(0x8000 + BACK_FIRST * 16), BACK_WAITING, BACK_TILES);
+    if (new_tiles) send(VBK_TILES, TILE_AT(BACK_FIRST), BACK_WAITING, BACK_TILES);
+    if (rim_waiting > RIM_ROOM) {           /* only the rays have this many */
+        send(VBK_TILES, TILE_AT(RIM_MORE_FIRST), RIM_WAITING + RIM_ROOM * 16, rim_waiting - RIM_ROOM);
+        rim_waiting = RIM_ROOM;
+    }
     if (rim_waiting) send(1, (uint8_t *)(0x9000 + RIM_FIRST * 16), RIM_WAITING, rim_waiting);
     rim_waiting = 0;
-    LCDC_REG ^= LCDCF_BG9C00;
+    LCDC_REG = (LCDC_REG ^ LCDCF_BG9C00) | LCDCF_OBJON;
     set_bkg_palette(0, 8, colours);
-    if (tint_now != tint_shown) set_sprite_palette(0, 8, sprite_now);
-    tint_shown = tint_now;
-    back_shown = back;
+    if (look != look_shown) set_sprite_palette(0, 8, sprite_now);
+    look_shown = look;
+    burst = 0;
     read_keys();
     frames_to_draw = (uint8_t)sys_time - began;
 }
 
+/* After a loss, the shape and the rays slowly dim and brighten. */
+static void next_glow(void) {
+    static uint8_t step;
+    uint8_t level;
+    if (--glow_left) return;
+    glow_left = GLOW_FRAMES;
+    if (++step == GLOWS * 2 - 2) step = 0;
+    level = step < GLOWS ? step : GLOWS * 2 - 2 - step;
+    make_colours(level);
+    vsync();
+    set_bkg_palette(0, 8, colours);
+    glow = level;
+    read_keys();
+}
+
 /* ---- When you hit a mine ---- */
 
-/* Waits, unless a button is pressed. Returns whether one was. The press is kept for the main loop. */
-static uint8_t wait(uint8_t frames) {
+/* Waits, unless a button is pressed. The press is kept for the main loop. */
+static void wait(uint8_t frames) {
     for (; frames && !pressed; frames--) {
         vsync();
         read_keys();
     }
-    return pressed;
 }
 
-static uint8_t between(uint8_t a, uint8_t b) {
-    return a > b ? a - b : b - a;
-}
-
-/* The slot of the mine nearest to a place on the screen that has not gone off, or NONE. Flagged ones are safe. */
-static uint8_t next_mine(uint8_t x, uint8_t y) {
-    uint8_t s, id, far, nearest = 255, found = NONE;
-    for (s = 0; s < pose->full; s++) {
-        id = view[s];
-        if (!mine[id] || mark[id] != COVERED) continue;
-        far = between(pose->x[s], x) + between(pose->y[s], y);
-        if (far < nearest) {
-            nearest = far;
-            found = s;
-        }
-    }
-    return found;
-}
-
-/* The background goes red and the mines you can see go off, nearest first. Then the colours drain away,
- * and it is all put back so that only the mine you hit shows as blown up. Any button skips to the end. */
+/* The background goes red, and the mines blink white. Then the shape bursts, and heats up as it does. It ends as embers, with rays behind it.
+ * Any button skips to the end. */
 static void explode(void) {
-    uint8_t went[BLAST_MOST], count, s, hit = blown, x = pose->x[cursor], y = pose->y[cursor];
+    static const uint8_t hold[BURST_PICTURES] = { 3, 3, 10, 3, 2 };
+    uint8_t n;
     exploding = 1;
     show();
-    wait(BLAST_FIRST);
-    for (count = 0; count < BLAST_MOST && !pressed; count++) {
-        s = next_mine(x, y);
-        if (s == NONE) break;
-        blown = went[count] = view[s];
-        mark[blown] = OPENED;
-        sfx_blast();
+    /* A lost game has no use for the tiles that these replace. */
+    vsync();
+    SWITCH_ROM(BACK_BANK);
+    send(1, (uint8_t *)0x8800, burst_tiles, BURST_TILE_COUNT);
+    read_keys();
+    vsync();
+    send(VBK_TILES, TILE_AT(RAY_FIRST), ray_tiles, RAY_TILE_COUNT);
+    SWITCH_ROM(pose_bank);
+    read_keys();
+    rays_ready = 1;
+    start_burst();
+    wait(BLAST_FRAMES);
+    for (n = 0; n < BLINKS * 2 && !pressed; n++) {
+        blink = !blink;
         show();
-        wait(BLAST_NEXT);
+        wait(BLINK_FRAMES);
     }
-    while (count) mark[went[--count]] = COVERED;
-    blown = hit;
-    show();
+    blink = 0;
+    for (n = 1; n <= BURST_PICTURES && !pressed; n++) {
+        draw_burst(n);
+        wait(hold[n - 1]);
+    }
     exploding = 0;
-    tint_now = tint_shown = TINT_GREY;
-    for (to_grey = pressed ? 4 : 1; ; to_grey++) {
-        make_colours();
-        make_sprite_colours();
-        vsync();
-        set_bkg_palette(0, 8, colours);
-        set_sprite_palette(0, 8, sprite_now);
-        read_keys();
-        if (to_grey == 4) break;
-        if (wait(FADE_FRAMES - 1)) to_grey = 3;
-    }
+    show();
 }
 
 /* ---- The rules ---- */
@@ -601,7 +652,7 @@ static void new_game(void) {
     uint8_t i;
     cells = it->cells;
     mines = it->mines;
-    back = backdrops + it->back;
+    set_back(it->back);
     SWITCH_ROM(it->near_bank);
     memcpy(near, it->near, (uint16_t)cells * NEAR);
     set_pose(0);
@@ -612,6 +663,7 @@ static void new_game(void) {
     state = STATE_READY;
     flags = 0;
     blown = NONE;
+    near_only = 0;
     seconds = 0;
     safe_left = cells - mines;
     for (i = 0; i < CELLS; i++) view[i] = i;
@@ -753,7 +805,7 @@ void main(void) {
     SPRITES_8x8;
     SHOW_BKG;
     SHOW_SPRITES;
-    make_colours();
+    make_colours(0);
     set_bkg_palette(0, 8, colours);
     DISPLAY_ON;
     show();
@@ -814,5 +866,6 @@ void main(void) {
             changed = 1;
         }
         if (changed) show();
+        else if (state == STATE_LOST) next_glow();
     }
 }

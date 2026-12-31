@@ -6,7 +6,7 @@ export const N = 4, W = 160, H = 144;
 
 export type Vec = number[];               // x, y, z
 export type Colour = number[];            // red, green, blue, 0 to 31
-export type Look = 'red' | 'grey' | 'won' | null;
+export type Look = 'red' | 'embers' | 'won' | null;
 export type Picture = number | string;    // a key of PICTURES
 export type Pixel = [x: number, y: number, colour: string];
 export interface Sprite { x: number; y: number; pixels: Pixel[] }
@@ -27,9 +27,12 @@ export interface Pose {
 export interface Shape { poses: Pose[]; near: number[][]; cells: number }
 export interface Board {
   shape: number; pose: number; facing: number[]; view: number[]; mark: number[]; mine: boolean[]; count: number[];
-  state: number; cursor: number; seconds: number; nearOnly: boolean; blown: number; exploding?: boolean;
+  state: number; cursor: number; seconds: number; nearOnly: boolean; blown: number;
+  exploding?: boolean; blink?: boolean; // blink is when the mines are white for a moment, before the burst
+  burst?: number; // burst is which picture of the shape coming apart is on show, from 1, or 0 for none
+  glow?: number;                       // how far the embers have dimmed: see tinted
 }
-export interface Shot { bg: string[][]; sprites: Sprite[]; dropped: number; look: Look; faces?: number[]; names?: Record<string, Colour> }
+export interface Shot { bg: string[][]; sprites: Sprite[]; dropped: number; look: Look; glow?: number; heat?: number; faces?: number[]; names?: Record<string, Colour> }
 interface TurnSquare { tx: number; ty: number; slots: number[]; sides: number[]; pixels: number[] }
 interface TurnTile { cost: number; palette: number; names: string[] }
 export interface TurnPicture { squares: TurnSquare[]; spots: (number[] | null)[]; tables: TurnTile[][] }
@@ -39,9 +42,10 @@ type MapCell = { face: Face; p: number; q: number } | null;
 /* ---- Colours, 0 to 31 ---- */
 export const D = 'D'; // background and the lines between cells
 const INK: Record<string, Colour> = {
-  D: [2, 2, 6], white: [31, 31, 31], yellow: [31, 31, 8],
+  D: [2, 2, 6], in: [18, 4, 5], // in is the inside of the shape, when it comes apart
+  white: [31, 31, 31], yellow: [31, 31, 8],
   n1: [17, 28, 31], n2: [13, 28, 10], n3: [31, 9, 9], n4: [26, 17, 31],
-  n5: [31, 21, 8], n6: [9, 27, 23], n7: [31, 31, 31], n8: [21, 21, 23], n9: [31, 31, 31],
+  n5: [31, 21, 8], n6: [9, 27, 23], n7: [31, 31, 31], n8: [21, 21, 23], n9: [31, 31, 31], idle: [19, 19, 21], // idle is the cursor on a hole, where there is nothing to do
 };
 // One colour per face of the cube. Faces next to each other never have similar colours; opposite ones may.
 const FACE_COLOURS = [
@@ -72,14 +76,22 @@ export const BG_PALETTES = [
 export const SPRITE_PALETTES = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => (n === 1 ? [D, 'n1', 'yellow', D] : [D, `n${n}`, D, 'white']));
 
 /* ---- When a game is over ----
- * The background goes red while the mines go off, then everything but red and white goes grey. After a win it goes green. */
-export const RED_BACK = [9, 1, 4], GREY_BACK = [1, 1, 2], WON_BACK = [1, 8, 5];
+ * The background goes red when you hit a mine. As the shape bursts, everything heats up to the colours of embers, a quarter of the
+ * way with each picture, and it stays like that. After a win the background goes green. */
+export const RED_BACK = [9, 1, 4], EMBER_BACK = [3, 0, 1], WON_BACK = [1, 8, 5], EMBER_MINE = [31, 20, 6], EMBER_BLAST = [31, 9, 1];
+export const GLOWS = 4; // the embers dim and brighten: 0 is the brightest
+export const HEATS = 4; // how many steps it takes to get there
+export const ember = (light: number, glow: number): Colour => [Math.max(0, Math.min(31, light + 6 - glow)), Math.max(0, ((light * 6) >> 4) - 1 - (glow >> 1)), light >> 3];
 const isColour = (a: Colour, b: Colour) => a.every((v, i) => v === b[i]);
-export function tinted(colour: Colour, look: Look): Colour {
-  if (isColour(colour, INK.D)) return look ? { red: RED_BACK, grey: GREY_BACK, won: WON_BACK }[look] : colour;
-  if (look !== 'grey' || isColour(colour, INK.n3) || isColour(colour, INK.white)) return colour;
-  const light = (colour[0] * 5 + colour[1] * 9 + colour[2] * 2) >> 4;
-  return [light, light, light + 1];
+export function tinted(colour: Colour, look: Look, glow = 0, heat = HEATS): Colour {
+  if (!look || (look === 'won' && !isColour(colour, INK.D))) return colour;
+  if (look === 'won') return WON_BACK;
+  if (look === 'red') heat = 0;
+  const isBack = isColour(colour, INK.D), isMine = isColour(colour, INK.n3), isBlast = isColour(colour, INK.n8); // the explosion borrows the colour of the 8, so an 8 changes with it
+  const from = isBack ? RED_BACK : isBlast ? INK.n3 : colour;
+  if (!heat || isColour(colour, INK.white) || isColour(colour, INK.yellow)) return from;
+  const to = isBack ? EMBER_BACK : isMine ? EMBER_MINE : isBlast ? EMBER_BLAST : ember((colour[0] * 5 + colour[1] * 9 + colour[2] * 2) >> 4, glow);
+  return from.map((v, i) => (v * (HEATS - heat) + to[i] * heat) >> 2);
 }
 
 /* ---- Pictures, 6 wide and 8 high ----
@@ -167,12 +179,22 @@ export const BACKDROPS: Record<string, Backdrop> = {
   arrows: { tiles: [slanted((x, y) => x + y), slanted((x, y) => 7 - x + y)], at: (tx) => (tx < 10 ? 1 : 2) }, // stripes that point up
 };
 export const BACK_NAMES = Object.keys(BACKDROPS), BACK_INK: Record<string, string> = { '.': D, '+': 'Ct', o: 'Rt', '#': 'n1' };
+// After a loss there are rays from the middle of the screen instead. They need far more tiles, and those of a lost game's background
+// go where the ones it has no use for were: see convert.ts.
+export const RAYS = 'rays', RAY_COUNT = 12;
+const rayAt = (x: number, y: number) => Math.floor((Math.atan2(y + 0.5 - H / 2 - 8, x + 0.5 - W / 2) / Math.PI + 1) * RAY_COUNT + 0.5) % 2 === 1;
+// The 64 pixels of a square of a background.
+export function backArt(back: string, tx: number, ty: number): string {
+  if (back === RAYS) return Array.from({ length: 64 }, (_, i) => (rayAt(tx * 8 + (i & 7), ty * 8 + (i >> 3)) ? 'o' : '.')).join('');
+  const { tiles, at } = BACKDROPS[back], n = at(tx, ty);
+  return n ? tiles[n - 1].split(' ').join('') : '.'.repeat(64);
+}
 const BACK_FROM = 8; // how many pixels from the shape it starts
 
 /* Where the background meets the shape: the colours of a square that has none of the shape in it, but is close to it. There
  * is a dark edge of the same width all the way round, with the line of light in it. Dots and stars are whole or not there. */
 export function rimSquare(pose: Pose, back: string, tx: number, ty: number): string[] {
-  const { tiles, at } = BACKDROPS[back], n = at(tx, ty), art = n ? tiles[n - 1].split(' ').join('') : '.'.repeat(64), places = art.split('').map((_, i) => (ty * 8 + (i >> 3)) * W + tx * 8 + (i & 7));
+  const art = backArt(back, tx, ty), places = art.split('').map((_, i) => (ty * 8 + (i >> 3)) * W + tx * 8 + (i & 7));
   const line = places.map((i) => pose.glow[(i / W) | 0][i % W]), light = line.find(Boolean), whole = back === 'dots' || back === 'stars', cut = whole && places.some((i, k) => art[k] !== '.' && pose.close[i]);
   return places.map((i, k) => {
     if (line[k] || cut || pose.close[i]) return line[k] || D;
@@ -209,8 +231,8 @@ export const SHAPES: Level[] = [
   { name: 'PEAK', back: 'stars', mines: 14, has: (x, y, z) => x + y + z <= 5 },
 ];
 export const CELLS = 96, NEAR = 10; // the most cells a shape has, and the most that touch one cell
-const NORMALS = [[0, 0, 1], [0, 1, 0], [1, 0, 0], [0, 0, -1], [-1, 0, 0], [0, -1, 0]]; // top, left, right, and what is behind them
-const add = (p: Vec, q: Vec, k = 1): Vec => p.map((v, i) => v + q[i] * k + 0), sum = (p: Vec) => p[0] + p[1] + p[2];
+export const NORMALS = [[0, 0, 1], [0, 1, 0], [1, 0, 0], [0, 0, -1], [-1, 0, 0], [0, -1, 0]]; // top, left, right, and what is behind them
+export const add = (p: Vec, q: Vec, k = 1): Vec => p.map((v, i) => v + q[i] * k + 0), sum = (p: Vec) => p[0] + p[1] + p[2];
 
 /* ---- Turns, by a quarter ---- */
 export const TURNS = ['SPIN_LEFT', 'SPIN_RIGHT', 'TIP_UP', 'TIP_DOWN', 'ROLL_UP', 'ROLL_DOWN'];
@@ -403,7 +425,7 @@ export function blastSprites(pose: Pose, slot: number): Sprite[] {
   for (let r = 0; r < high; r++) for (let c = 0; c < wide; c++) {
     const x = c * 8 - left, y = r * 8 - top, [middleX, middleY] = [[-1, -1], [0, 0], [0, -1]][side]; // the middle of the red part
     const pixels = CELL_PIXELS[side].filter(([u, v, p, q]) => p && q && u >= x && u < x + 8 && v >= y && v < y + 8)
-      .map(([u, v]): Pixel => [u - x, v - y, BURST[v - middleY + 5]?.[u - middleX + 5] === '#' ? 'white' : 'n3']);
+      .map(([u, v]): Pixel => [u - x, v - y, BURST[v - middleY + 5]?.[u - middleX + 5] === '#' ? 'white' : 'n8']);
     pieces.push({ x: cx + x, y: cy + y, pixels });
   }
   return pieces;
@@ -450,15 +472,16 @@ export const HIDDEN_AT = { col: 3, x: 2, y: 2 }; // its column on the bottom lin
  * blown is the mine you hit. cursor is a slot. */
 export const [READY, PLAY, WON, LOST] = [0, 1, 2, 3];
 export const [COVERED, FLAGGED, OPENED, HOLE] = [0, 1, 2, 3];
-const lookOf = ({ state, exploding }: Board): Look => (state === WON ? 'won' : state !== LOST ? null : exploding ? 'red' : 'grey'); // see tinted
+const lookOf = ({ state, exploding }: Board): Look => (state === WON ? 'won' : state !== LOST ? null : exploding ? 'red' : 'embers'); // see tinted
+const backOf = (board: Board) => (lookOf(board) === 'embers' ? RAYS : SHAPES[board.shape].back);
 export const poseOf = (board: Pick<Board, 'shape' | 'pose'>) => shapeOf(board.shape).poses[board.pose];
 
 // What a cell shows. isClose means it is next to the cursor, or under it.
-function contents({ state, mark, mine, count, nearOnly, blown }: Board, id: number, isClose: boolean): CellLook {
+function contents({ state, mark, mine, count, nearOnly, blown, blink }: Board, id: number, isClose: boolean): CellLook {
   if (mark[id] === HOLE) return { base: 'hole', picture: null };
   if (mark[id] === OPENED) return { base: 'open', picture: mine[id] ? (id === blown ? 'blast' : 'boom') : count[id] && nearOnly && state <= PLAY && !isClose ? 'dot' : count[id] || null };
   if (mark[id] === FLAGGED) return { base: 'covered', picture: state === LOST && !mine[id] ? 'cross' : 'flag' };
-  return state === LOST && mine[id] ? { base: 'open', picture: 'mine' } : { base: 'covered', picture: null };
+  return state === LOST && mine[id] ? { base: 'open', picture: blink ? 'boom' : 'mine' } : { base: 'covered', picture: null };
 }
 // How much of the shape was cleared, out of 100. Never quite all of it, since this is for a game that was lost.
 export function cleared({ shape, mark, mine }: Board) {
@@ -467,12 +490,8 @@ export function cleared({ shape, mark, mine }: Board) {
 }
 const clearSquare = (bg: string[][], tx: number, ty: number) => { for (let i = 0; i < 64; i++) bg[ty * 8 + (i >> 3)][tx * 8 + (i & 7)] = D; };
 // The background, in every square that isFree. inks has the names of its colours.
-function writeBack(bg: string[][], shape: number, isFree: (tx: number, ty: number) => boolean, inks = BACK_INK) {
-  const { tiles, at } = BACKDROPS[SHAPES[shape].back];
-  for (let ty = 0; ty < H / 8; ty++) for (let tx = 0; tx < W / 8; tx++) {
-    const n = at(tx, ty);
-    if (n && isFree(tx, ty)) tiles[n - 1].split(' ').forEach((r, y) => [...r].forEach((c, x) => { bg[ty * 8 + y][tx * 8 + x] = inks[c]; }));
-  }
+function writeBack(bg: string[][], back: string, isFree: (tx: number, ty: number) => boolean, inks = BACK_INK) {
+  for (let ty = 0; ty < H / 8; ty++) for (let tx = 0; tx < W / 8; tx++) if (isFree(tx, ty)) [...backArt(back, tx, ty)].forEach((c, i) => { bg[ty * 8 + (i >> 3)][tx * 8 + (i & 7)] = inks[c]; });
 }
 const hasCells = (pose: Pose, tx: number, ty: number) => pose.map.slice(ty * 8, ty * 8 + 8).some((row) => row.slice(tx * 8, tx * 8 + 8).some((c) => c && c.p && c.q));
 function writeSmall(bg: string[][], word: string[], col: number) {
@@ -485,11 +504,17 @@ function writeText(bg: string[][], s: string | number, col: number, row: number)
     FONT[ch]?.split(' ').forEach((r, y) => [...r].forEach((c, x) => { if (c === '#') bg[row * 8 + y][(col + k) * 8 + x + 1] = 'n1'; }));
   });
 }
-function writeTop(bg: string[][], { shape, mark, seconds }: Board) {
+function writeTop(bg: string[][], { shape, mark, seconds }: Board, flag = 'n3') {
   clearSquare(bg, 1, 1);
-  PICTURES.flag.split(' ').forEach((r, y) => [...r].forEach((c, x) => { if (c === 'o' || c === '#') bg[8 + y][9 + x] = c === 'o' ? 'Cl' : 'n3'; }));
+  PICTURES.flag.split(' ').forEach((r, y) => [...r].forEach((c, x) => { if (c === 'o' || c === '#') bg[8 + y][9 + x] = c === 'o' ? 'Cl' : flag; }));
   writeText(bg, SHAPES[shape].mines - mark.filter((m) => m === FLAGGED).length, 2, 1);
   writeText(bg, String(seconds).padStart(3, '0'), 16, 1);
+}
+function writeLost(bg: string[][], board: Board) {
+  const percent = `${cleared(board)}%`;
+  writeText(bg, percent, 1, 17);
+  writeSmall(bg, CLEAR, 1 + percent.length);
+  writeText(bg, 'START', 14, 17);
 }
 // The hardware shows only the first ten sprites on a line.
 function dropCrowded(sprites: Sprite[]) {
@@ -500,11 +525,13 @@ function dropCrowded(sprites: Sprite[]) {
 }
 
 export function draw(board: Board): Shot {
+  if (board.burst) return drawBurst(board);
   const { state, view, mark, cursor, blown, facing } = board, pose = poseOf(board), { near } = shapeOf(board.shape);
   const here = view[cursor], close = new Set([here, ...near[here]]), over = state === WON || state === LOST;
-  // The cursor comes first, so it is in front. There is none once a game is over: then the explosion comes first.
+  // The cursor comes first, so it is in front. After a loss it stays on the mine you hit, and the explosion is next.
   const hit = state === LOST ? view.indexOf(blown) : -1, looks: CellLook[] = [];
-  const sprites = !over ? cursorSprites(pose, cursor) : hit >= 0 && hit < pose.full ? blastSprites(pose, hit) : [];
+  const isIdle = !over && mark[here] === HOLE;
+  const sprites = !over ? cursorSprites(pose, cursor) : hit >= 0 && hit < pose.full ? [...cursorSprites(pose, hit), ...blastSprites(pose, hit)] : [];
   for (let s = 0; s < pose.seen; s++) {
     let { base, picture } = contents(board, view[s], close.has(view[s]));
     if (base === 'covered' && !picture && !over && s !== cursor && close.has(view[s])) base = 'lit';
@@ -514,24 +541,94 @@ export function draw(board: Board): Shot {
     looks.push({ base, picture });
   }
   const bg = Array.from({ length: H }, (_, y) => Array.from({ length: W }, (_, x) => background(pose, x, y, (s) => looks[s])));
-  const { back } = SHAPES[board.shape], isRim = new Set(pose.rim.map(String));
-  writeBack(bg, board.shape, (tx, ty) => !isRim.has(`${tx},${ty}`) && !hasCells(pose, tx, ty));
+  const back = backOf(board), isRim = new Set(pose.rim.map(String));
+  writeBack(bg, back, (tx, ty) => !isRim.has(`${tx},${ty}`) && !hasCells(pose, tx, ty));
   for (const [tx, ty] of pose.rim) rimSquare(pose, back, tx, ty).forEach((c, i) => { bg[ty * 8 + (i >> 3)][tx * 8 + (i & 7)] = c; });
   writeTop(bg, board);
   const inView = new Set(view.slice(0, pose.full)), behind = near[here].filter((c) => mark[c] !== HOLE && !inView.has(c)).length;
   if (state === WON) writeText(bg, 'SOLVED', 1, 17);
-  else if (state === LOST) {
-    const percent = `${cleared(board)}%`;
-    writeText(bg, percent, 1, 17);
-    writeSmall(bg, CLEAR, 1 + percent.length);
-  }
+  else if (state === LOST) writeLost(bg, board);
   else if (state === READY) writeText(bg, SHAPES[board.shape].name, 1, 17);
   else if (behind) {
     writeText(bg, `+${behind}`, 1, 17);
     writeSmall(bg, HIDDEN, HIDDEN_AT.col);
   }
-  if (state !== PLAY) writeText(bg, 'START', 14, 17);
-  return { bg, ...dropCrowded(sprites), faces: facing.slice(0, 3), look: lookOf(board) };
+  if (state === READY || state === WON) writeText(bg, 'START', 14, 17);
+  return { bg, ...dropCrowded(sprites), faces: facing.slice(0, 3), look: lookOf(board), glow: board.glow, names: isIdle ? { yellow: INK.idle } : undefined };
+}
+
+/* ---- The burst ----
+ * When you hit a mine, the shape comes apart into its blocks and goes back together. The block with the mine stays where it is,
+ * and the others move away from it by whole blocks. So the edges of every block are always in the same places in the 8x8 squares:
+ * one line cuts each square in two, and each half shows part of just one side of one block. There are four kinds of square, for
+ * the ways the line can go. The game works out what is in each half as it goes along, and has a tile for every pair. */
+export const SPREAD = [[0, 0, 0, 0], [0, 1, 1, 1], [0, 1, 2, 2], [0, 1, 2, 3]]; // how far a block goes, by how many it is from the mine's
+export const BURST_ROWS = [1, 2, 3, 2, 1]; // which row of SPREAD each picture uses
+export const BURST_OUT = 3; // the first few pictures, when it is still flying apart
+export const SPARKS = [[9, -4], [-9, -5], [4, -9], [-5, -8], [11, 3], [-10, 2], [6, 8], [-6, 9], [1, -12], [-2, 11]]; // how far each goes in a picture
+// What can be in half a square: 0 nothing, then for each side a covered cell, an open one, and the inside of the shape.
+export const THINGS = 10;
+export const thingOf = (side: number, look: number) => 1 + side * 3 + look;
+const thingColour = (thing: number) => ['C', 'R'][(thing - 1) % 3]?.concat('tlr'[((thing - 1) / 3) | 0]) || 'in';
+// Any two of the seven colours are together in one of these. The first writes the text. The last colours the flag at the top.
+export const BURST_PALETTES = [[D, D, D, 'n1'], [D, 'Ct', 'Rt', 'Cl'], [D, 'Ct', 'Cr', 'Rl'], [D, 'Ct', 'Rr', 'in'], [D, 'Rt', 'Rl', 'Rr'], [D, 'Rt', 'Cr', 'in'], [D, 'Cl', 'Cr', 'Rr'], [D, 'Cl', 'Rl', 'in']];
+export const kindOf = (tx: number, ty: number) => ((((tx >> 1) + ty) & 1) << 1) | (tx & 1);
+// A block is in 4x4 squares. For each side, the halves it covers: column, row, and whether it is the upper one.
+interface Half { c: number; r: number; upper: boolean; pixels: number[][] }
+const HALVES: Half[][] = (() => {
+  const squares = [[0, -8], [-8, 4], [8, 4]].map(([left, top], side) => {
+    const found = new Map<number, number[][]>();
+    for (const [x, y, p, q] of CELL_PIXELS[side]) { const u = x + left + 16, v = y + top + 16, at = (v >> 3) * 4 + (u >> 3); if (!found.has(at)) found.set(at, []); found.get(at)!.push([u & 7, v & 7, p, q]); }
+    return [...found].sort((a, b) => a[0] - b[0]);
+  });
+  const above: Set<number>[] = []; // the upper half of each kind of square, from the lower edges of a top
+  for (const [at, pixels] of squares[0]) if (at >> 2) above[kindOf(at & 3, at >> 2)] = new Set(pixels.map(([x, y]) => y * 8 + x));
+  return squares.map((list) => list.flatMap(([at, pixels]) => [true, false].flatMap((upper) => {
+    const c = at & 3, r = at >> 2, part = pixels.filter(([x, y]) => above[kindOf(c, r)].has(y * 8 + x) === upper);
+    return part.length ? [{ c, r, upper, pixels: part }] : [];
+  })));
+})();
+// The colours of a square with these things in its halves.
+export function burstSquare(kind: number, upper: number, lower: number): string[] {
+  const out: string[] = Array(64).fill(D);
+  for (const [thing, isUpper] of [[upper, true], [lower, false]] as const) if (thing) {
+    const { pixels } = HALVES[((thing - 1) / 3) | 0].find((h) => h.upper === isUpper && kindOf(h.c, h.r) === kind)!;
+    for (const [x, y, p, q] of pixels) if (p && q) out[y * 8 + x] = thingColour(thing);
+  }
+  return out;
+}
+// The blocks from back to front. Moving apart never changes which of two is in front.
+export const blocksOf = (pose: Pose) => [...pose.blocks].sort((a, b) => sum(a) - sum(b));
+function drawBurst(board: Board): Shot {
+  const { view, blown, facing, burst } = board, pose = poseOf(board), step = burst! - 1, spread = SPREAD[BURST_ROWS[step]], hit = view.indexOf(blown), from = pose.faces[hit].block;
+  const blocks = blocksOf(pose).map((block) => { const d = add(block, from, -1), to = block.map((v, i) => v + Math.sign(d[i]) * spread[Math.abs(d[i])]); return { block, to, ring: Math.max(...d.map(Math.abs)) }; });
+  const slots = (block: Vec) => [0, 1, 2].map((side) => pose.slotAt.get(add(block, NORMALS[side], 0.5).join())), looks = view.map((id) => contents(board, id, false));
+  const thing = (slot: number | undefined, side: number) => thingOf(side, slot === undefined ? 2 : +(looks[slot].base !== 'covered'));
+  const grid = new Map<string, number>(), at = (tx: number, ty: number, upper: boolean) => `${tx},${ty},${upper}`;
+  for (const { block, to } of blocks) {
+    const [x, y] = onScreen(to);
+    slots(block).forEach((slot, side) => { for (const { c, r, upper } of HALVES[side]) grid.set(at(x / 8 - 2 + c, y / 8 - 2 + r, upper), thing(slot, side)); });
+  }
+  const bg: string[][] = Array.from({ length: H }, () => Array(W).fill(D));
+  writeBack(bg, SHAPES[board.shape].back, (_, ty) => ty < 2, { ...BACK_INK, '+': D, o: D }); // the top keeps its background, but only the stars show
+  for (let ty = 2; ty < H / 8; ty++) for (let tx = 0; tx < W / 8; tx++) burstSquare(kindOf(tx, ty), grid.get(at(tx, ty, true)) || 0, grid.get(at(tx, ty, false)) || 0).forEach((c, i) => { bg[ty * 8 + (i >> 3)][tx * 8 + (i & 7)] = c; });
+  writeTop(bg, board, 'in');
+  writeLost(bg, board);
+  const sprites = hit < pose.full ? [...cursorSprites(pose, hit), ...blastSprites(pose, hit)] : [];
+  // The mines go off as the blocks they are on start to move. One that is behind another block does not show.
+  for (const { block, to, ring } of blocks) slots(block).forEach((slot, side) => {
+    if (slot === undefined || slot >= pose.full || looks[slot].picture !== 'mine') return;
+    const [x, y] = onScreen(to), [was, wasY] = onScreen(block), [c, r, upper] = [[1, 0, false], [0, 2, true], [3, 2, false]][side] as [number, number, boolean], tx = x / 8 - 2 + c, ty = y / 8 - 2 + r;
+    if (tx < 0 || tx > 19 || ty < 2 || ty > 16 || grid.get(at(tx, ty, upper)) !== thing(slot, side)) return;
+    const picture = spritePicture(pose, slot, step < BURST_OUT && ring === burst ? 'boom' : 'mine');
+    sprites.push({ ...picture, x: picture.x + x - was, y: picture.y + y - wasY });
+  });
+  const [mx, my] = onScreen(from), dot = PICTURES.dot.split(' ').flatMap((row, v) => [...row].flatMap((c, u) => (c === '#' ? [[u, v]] : [])));
+  SPARKS.forEach(([dx, dy], i) => {
+    const x = mx - 3 + dx * burst!, y = my - 4 + dy * burst!;
+    if (x >= 0 && x <= W - 8 && y >= 16 && y <= 128) sprites.push({ x, y, pixels: dot.map(([u, v]) => [u, v, i & 1 ? 'n7' : 'n5']) });
+  });
+  return { bg, ...dropCrowded(sprites.slice(0, 40)), faces: facing.slice(0, 3), look: 'embers', heat: Math.min(HEATS, burst!) };
 }
 
 /* ---- Part way through a turn ----
@@ -650,7 +747,7 @@ export function drawTurn(board: Board, turn: number, step: number): Shot {
   const back = turn & 1, axis = turn >> 1, at = back ? turned(board, turn) : board, number = back ? TURN_STEPS - step : step + 1;
   const picture = turnPicture(poseOf(at), axis, number), plan = turnPlan(axis, number), looks = at.view.map((id) => contents(at, id, false));
   const bg: string[][] = Array.from({ length: H }, () => Array(W).fill(D)), sprites: Sprite[] = [];
-  writeBack(bg, board.shape, (tx, ty) => !picture.squares.some((q) => q.tx === tx && q.ty === ty), { '.': D, '+': 'C0', o: 'R0', '#': 'n1' });
+  writeBack(bg, backOf(board), (tx, ty) => !picture.squares.some((q) => q.tx === tx && q.ty === ty), { '.': D, '+': 'C0', o: 'R0', '#': 'n1' });
   writeTop(bg, board);
   picture.squares.forEach(({ tx, ty, slots }, i) => {
     const states = slots.reduce((n, s, k) => n | +(looks[s].base === 'open' || looks[s].base === 'hole') << k, 0);
@@ -660,19 +757,19 @@ export function drawTurn(board: Board, turn: number, step: number): Shot {
     const spot = picture.spots[s];
     if (!name || !spot || sprites.length === 40) return;
     const [x, y] = spot;
-    sprites.push({ x, y, pixels: PICTURES[name].split(' ').flatMap((row, v) => [...row].flatMap((c, u): Pixel[] => (c === '.' ? [] : [[u, v, c === 'o' || c === 's' ? D : c === 'r' ? 'n3' : inkOf(name)]]))) });
+    sprites.push({ x, y, pixels: PICTURES[name].split(' ').flatMap((row, v) => [...row].flatMap((c, u): Pixel[] => (c === '.' ? [] : [[u, v, c === 'o' || c === 's' ? D : c === 'r' ? 'n8' : inkOf(name)]]))) });
   });
   const names: Record<string, Colour> = { Cl: faceColour(board.facing[1], 1, false) };
   plan.order.forEach((side, i) => { if (side !== undefined) for (const open of [false, true]) names[`${open ? 'R' : 'C'}${i}`] = turnColour(plan, i, at.facing[side], open); });
-  return { bg, ...dropCrowded(sprites), names, look: lookOf(board) };
+  return { bg, ...dropCrowded(sprites), names, look: lookOf(board), glow: board.glow };
 }
 
 // The colour of every pixel, as [r, g, b] from 0 to 31.
-export function flatten({ bg, sprites, faces, names, look }: Omit<Shot, 'dropped'>): Colour[] {
+export function flatten({ bg, sprites, faces, names, look, glow, heat }: Omit<Shot, 'dropped'>): Colour[] {
   const px = bg.map((r) => [...r]);
-  for (const s of [...sprites].reverse()) for (const [x, y, c] of s.pixels) if (px[s.y + y]) px[s.y + y][s.x + x] = c;
+  for (const s of [...sprites].reverse()) for (const [x, y, c] of s.pixels) if (px[s.y + y] && s.x + x >= 0 && s.x + x < W) px[s.y + y][s.x + x] = c;
   const colours: Record<string, Colour> = {};
-  return px.flat().map((c) => (colours[c] ||= tinted(names?.[c] || colourOf(c, faces), look)));
+  return px.flat().map((c) => (colours[c] ||= tinted(names?.[c] || colourOf(c, faces), look, /^[CR]/.test(c) ? glow : 0, heat))); // only the shape and the rays dim
 }
 
 /* ---- A part-played board, for pictures and tests ----

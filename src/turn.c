@@ -56,14 +56,15 @@ static void make_turn_colours(uint8_t plan) {
     uint8_t i;
     const uint16_t *from = turn_colour + plan * 36;
     const uint8_t *side = turn_side + plan * 3;
-    named[0] = COLOUR_BACK;
-    named[1] = COLOUR_ONE;
     for (i = 0; i < 3; i++, from += 12) {
         uint8_t face = facing[side[i]] << 1;
         named[2 + i + i] = from[face];
         named[3 + i + i] = from[face + 1];
     }
-    tint(named, 8);
+    tint(named + 2, 6, glow);
+    named[0] = COLOUR_BACK;
+    named[1] = COLOUR_ONE;
+    tint(named, 2, 0);
     for (i = 0; i < TURN_COLOURS; i++) turn_colours[i] = named[turn_palettes[i]];
 }
 
@@ -77,9 +78,8 @@ void play_turn(uint8_t which) {
         plan = (which >> 1) * TURN_STEPS + ((which & 1) ? TURN_STEPS - 1 - step : step);
         SWITCH_ROM(pose_bank);
         memcpy(&p, &pose->pictures[plan], sizeof(p));
-        fill_back();
+        fill_back(TURN_ATTRS);
         SWITCH_ROM(p.bank);
-        memset(TURN_ATTRS, 0, MAP_SIZE);
         next_square = p.squares;
         next_attr = TURN_ATTRS;
         next_tile = middle ? 0 : 128;

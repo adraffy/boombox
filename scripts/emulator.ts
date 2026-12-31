@@ -61,6 +61,7 @@ export async function boot({ symbols, rom, shots }: Game) {
     set(name: string, v: number, i = 0) { m._emulator_write_mem(e, symbols[name] + i, v & 255); },
     get16: (name: string) => ((gb.get(name) | (gb.get(name, 1) << 8)) << 16) >> 16, // signed
     mem: (address: number): number => m._emulator_read_mem(e, address),
+    poke(address: number, v: number) { m._emulator_write_mem(e, address, v); },
     pixels: () => Buffer.from(m.HEAPU8.subarray(m._get_frame_buffer_ptr(e), m._get_frame_buffer_ptr(e) + 160 * 144 * 4)),
     shot(name: string) { writeFileSync(`${shots}/${name}.png`, png(gb.pixels(), 160, 144, 3)); },
   };

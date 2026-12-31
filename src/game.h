@@ -12,7 +12,7 @@
 /* Fixed memory. The hardware copy needs addresses that are a multiple of 16.
  * Maps are 16 rows of 32, for rows 2 to 17 of the screen: only the first 20 of each row show. */
 #define CELL_OPEN   ((uint8_t *)0xD000)  /* turn.c and turn_asm.s */
-#define TURN_TILES  ((uint8_t *)0xD100)  /* turn.c and turn_asm.s: 96 tiles */
+#define TURN_TILES  ((uint8_t *)0xD100)  /* turn.c and turn_asm.s: 96 tiles. burst.c too */
 #define LOOKS       ((uint8_t *)0xD700)  /* draw_asm.s */
 #define MAP_TILES   ((uint8_t *)0xD800)  /* turn_asm.s counts on this being 0x400 before TURN_ATTRS */
 #define MAP_ATTRS   ((uint8_t *)0xDA00)
@@ -26,12 +26,21 @@ extern uint8_t view[CELLS];
 extern uint8_t facing[6];           /* the face of the shape on each side: top, left, right, and the ones behind them */
 extern uint8_t *screen;             /* the tile map being drawn on, or on show */
 extern uint8_t open_here;           /* set by picture_in: whether that cell is open */
+extern uint8_t blown;               /* the mine you hit */
+extern uint8_t glow;                /* after a loss, how far the embers have dimmed */
+extern uint8_t heat;                /* and how far the colours have got from red to embers, out of HEATS */
+extern uint8_t burst;               /* burst.c */
+extern palette_color_t sprite_now[32];
 
 uint8_t picture_in(uint8_t id, uint8_t is_close);  /* the picture a cell shows, or 0 */
 uint8_t *hidden_screen(void);
 void draw_top(void);
-void fill_back(void);               /* fills the map with the level's background. It swaps in another bank */
-void tint(palette_color_t *c, uint8_t n);          /* changes colours to suit how the game ended, if it has */
+void draw_bottom(void);
+uint8_t side_of(uint8_t slot);      /* 0 top, 1 left, 2 right */
+OAM_item_t *place_blast(OAM_item_t *obj);          /* the mine you hit, with the cursor on it, if it is in view */
+void fill_back(uint8_t *attrs);     /* fills MAP_TILES with the background, and attrs with its colours. It swaps in another bank */
+void tint(palette_color_t *c, uint8_t n, uint8_t level);     /* changes colours to suit how the game ended, if it has. level is for the glow */
+void make_sprite_colours(void);
 /* Copies blocks of 16 bytes to video memory. It has to start as soon as vsync returns, and there is time for about 110. */
 void send(uint8_t bank, uint8_t *to, const uint8_t *from, uint8_t blocks);
 void read_keys(void);
@@ -40,4 +49,8 @@ void release_sprites(void);         /* lets the new sprites appear, and returns 
 /* Shows the shape part way through a turn, three times. pose, view and facing have to be as before the turn for a
  * forward turn (an even number), and as after it for a backward one. */
 void play_turn(uint8_t which);
+
+/* Shows the shape coming apart after you hit a mine, one picture at a time: 1 to BURST_PICTURES. */
+void start_burst(void);
+void draw_burst(uint8_t n);
 #endif

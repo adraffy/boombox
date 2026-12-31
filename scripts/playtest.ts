@@ -17,7 +17,7 @@ async function boot(shape = CUBE, wait = 30) {
   return gb;
 }
 const list = (gb: GameBoy, name: string, n = gb.get('cells')) => Array.from({ length: n }, (_, i) => gb.get(name, i));
-const read = (gb: GameBoy): Board => ({ shape: gb.get('shape'), pose: gb.get('pose_number'), facing: list(gb, 'facing', 6), state: gb.get('state'), cursor: gb.get('cursor'), seconds: gb.get16('seconds'), nearOnly: !!gb.get('near_only'), exploding: !!gb.get('exploding'), blown: gb.get('blown'),
+const read = (gb: GameBoy): Board => ({ shape: gb.get('shape'), pose: gb.get('pose_number'), facing: list(gb, 'facing', 6), state: gb.get('state'), cursor: gb.get('cursor'), seconds: gb.get16('seconds'), nearOnly: !!gb.get('near_only'), exploding: !!gb.get('exploding'), blink: !!gb.get('blink'), burst: gb.get('burst'), glow: gb.get('glow'), blown: gb.get('blown'),
   view: list(gb, 'view'), mark: list(gb, 'mark'), mine: list(gb, 'mine').map(Boolean), count: list(gb, 'count') });
 // Lets the game finish drawing, turning included.
 const settle = (gb: GameBoy) => { gb.frame(3); for (let i = 0; gb.get('busy'); i++) { check(i < (gb.get('state') === LOST ? 130 : 60), 'the game stopped answering'); gb.frame(); } gb.frame(2); };
@@ -222,24 +222,29 @@ function setBoard(gb: GameBoy, seed: number, i: number, pick: (n: number) => num
   if (i % 6 === 0) mark.forEach((m, c) => { if (m !== HOLE) mark[c] = OPENED; });
   if (i % 6 === 1) for (let k = 0; k < 6; k++) { const c = pick(mark.length); if (mark[c] !== HOLE && mark.filter((m) => m === FLAGGED).length < mines) mark[c] = FLAGGED; }
   if (i % 12 === 0) count.forEach((_, c) => { count[c] = 1 + pick(9); mine[c] = false; });
+  putBoard(gb, { mine, mark, count, state, blown, nearOnly: i % 5 === 4 });
+}
+function putBoard(gb: GameBoy, { mine, mark, count, state, blown, nearOnly }: Pick<Board, 'mine' | 'mark' | 'count' | 'state' | 'blown' | 'nearOnly'>) {
+  const { mines } = SHAPES[gb.get('shape')];
   mark.forEach((m, c) => { gb.set('mark', m, c); gb.set('mine', +mine[c], c); gb.set('count', count[c], c); });
   gb.set('flags', mark.filter((m) => m === FLAGGED).length);
   gb.set('state', state);
   gb.set('safe_left', Math.max(0, mark.filter((m) => m !== HOLE).length - mines - mark.filter((m, c) => m === OPENED && !mine[c]).length));
   gb.set('blown', blown);
-  gb.set('near_only', i % 5 === 4 ? 1 : 0);
+  gb.set('near_only', +nearOnly);
 }
 
 for (const level of LEVELS) for (let part = 0, { shape, name } = level; part < (DIFFERENT.includes(level) ? 2 : 1); part++) test(`${name}: any board is drawn right (${part + 1})`, async () => {
   const gb = await boot(shape), rnd = random(part + shape * 2 + 1), pick = (n: number) => (rnd() * n) | 0, seen = new Set();
-  let most = 0, slowest = 0;
+  let most = 0, slowest = 0, wasLost = false;
   for (let i = 0; i < 60 || (seen.size < shapeOf(shape).poses.length && i < 200); i++) {
     setBoard(gb, shape * 10000 + part * 1000 + i, i, pick);
     turnBy(gb, DIRS[pick(4)]);
-    // The game itself fades to grey a step at a time. Only this test goes there in one drawing, so that one is not timed.
-    if (gb.get('state') !== LOST) slowest = Math.max(slowest, gb.get('frames_to_draw'));
+    // A lost game has other tiles. Going there and back takes longer, and nothing is moving then, so those are not timed.
+    if (gb.get('state') !== LOST && !wasLost) slowest = Math.max(slowest, gb.get('frames_to_draw'));
     if (i % 2) turnBy(gb, DIRS[pick(4)]);
-    if (i % 2 || gb.get('state') !== LOST) slowest = Math.max(slowest, gb.get('frames_to_draw'));
+    if (i % 2) slowest = Math.max(slowest, gb.get('frames_to_draw'));
+    wasLost = gb.get('state') === LOST;
     press(gb, DIRS[pick(4)]);
     slowest = Math.max(slowest, gb.get('frames_to_draw'));
     const board = read(gb);
@@ -284,6 +289,7 @@ for (const { shape, name } of DIFFERENT) for (const axis of [0, 1, 2]) test(`${n
     press(gb, 'select');
     press(gb, 'select');
     if (byB) { gb.hold('B'); gb.frame(5); }
+    gb.set('glow_left', 255); // so the embers hold still
     const before = read(gb), wantedFrames = [0, 1, 2].map((step) => model.flatten(model.drawTurn(before, it.turn, step)));
     const frames: { at: number; pixels: Buffer }[] = [];
     let now = gb.pixels();
@@ -390,7 +396,7 @@ for (const { shape, name } of LEVELS) test(`${name}: opening a mine loses and sh
   checkScreen(gb, 'lost');
   gb.shot(`lost_${name.toLowerCase()}`);
   const after = read(gb);
-  check(after.mark.filter((m, i) => m === OPENED && mine[i]).length === 1, 'the mines that went off were not put back');
+  check(after.mark.filter((m, i) => m === OPENED && mine[i]).length === 1, 'more than one mine is open');
   turnBy(gb, 'left');
   check(gb.get('state') === LOST, 'turning ended the lost screen');
   checkScreen(gb, 'lost, turned');
@@ -407,46 +413,76 @@ for (const { shape, name } of LEVELS) test(`${name}: opening a mine loses and sh
   checkScreen(gb, 'the game after a loss');
 });
 
-// Every picture while the mines go off, from the hit to the last one, and then the end of the fade.
-for (const { shape, name } of DIFFERENT) test(`${name}: the mines go off nearest first, and any button skips the rest`, async () => {
-  const gb = await boot(shape);
-  let most = 0, longest = 0;
-  for (const skip of [false, true, false]) {
-    press(gb, 'A');
-    const { mine } = read(gb), other = mine.lastIndexOf(true);
-    goTo(gb, mine.indexOf(true));
-    if (mine[other] && other !== mine.indexOf(true)) gb.set('mark', FLAGGED, other), gb.set('flags', 1);
-    const before = read(gb), pose = poseOf(before);
-    const seen: number[] = [];
+// Every picture of the burst, from every pose, with the mine anywhere, even round the back. Then the end, a turn, and the next game.
+for (const { shape, name } of DIFFERENT) for (const part of [1, 2]) test(`${name}: it bursts from the mine you hit, and any button skips the rest (${part})`, async () => {
+  const gb = await boot(shape), rnd = random(shape * 2 + part + 70), pick = (n: number) => (rnd() * n) | 0, { near, poses } = shapeOf(shape), seen = new Set<number>();
+  let longest = 0, behind = 0, most = 0, lit = 0;
+  for (let i = 0; i < 12 || (seen.size < poses.length && i < 30); i++) {
+    for (let k = 0; !k || (k < 30 && seen.size < poses.length && seen.has(gb.get('pose_number'))); k++) turnBy(gb, DIRS[pick(4)]);
+    const { view } = read(gb), { full } = poseOf(read(gb)), inView = view.slice(0, full);
+    // From a number at the edge, with a wrong flag next to it, you can hit a mine that is out of view.
+    const edgeOf = ({ mine, mark }: Board) => inView.find((c) => mark[c] !== HOLE && !mine[c] && near[c].some((n) => mine[n] && mark[n] === COVERED && !inView.includes(n)) && !near[c].some((n) => mine[n] && inView.includes(n)) && near[c].some((n) => !mine[n] && mark[n] === COVERED));
+    const hitsOf = ({ mine, mark }: Board) => inView.filter((c) => mine[c] && mark[c] === COVERED), roundBack = i % 3 === 0;
+    let dealt = model.play(shape * 700 + part * 100 + i, pick(40), shape);
+    for (let k = 1; k < 200 && (roundBack ? edgeOf(dealt) === undefined : !hitsOf(dealt).length); k++) dealt = model.play(shape * 700 + part * 100 + i + k * 1000, pick(40), shape);
+    const { mine, mark, count } = dealt, hits = hitsOf(dealt), edge = roundBack ? edgeOf(dealt) : undefined;
+    if (edge !== undefined) { mark[near[edge].find((n) => !mine[n] && mark[n] === COVERED)!] = FLAGGED; mark[edge] = OPENED; count[edge] = near[edge].filter((n) => mark[n] === FLAGGED).length; }
+    const at = edge ?? hits[pick(hits.length)], skip = i % 4 === 3 ? 5 + pick(90) : 999, where = `game ${i}, pose ${gb.get('pose_number')}`;
+    check(at !== undefined, `${where}: no mine to hit`);
+    gb.set('cursor', view.indexOf(at));
+    putBoard(gb, { mine, mark, count, state: PLAY, blown: 255, nearOnly: i % 2 === 1 });
     gb.hold('A');
-    let last = gb.pixels(), blown = 255, still = 0;
-    for (let f = 0; f < 170; f++) {
+    const pictures: number[] = [], blinks: boolean[] = [];
+    let still = 0, blink = false;
+    for (let f = 0; f < 200; f++) {
       if (f === 4) gb.hold();
-      if (skip && f === 30) gb.hold('B');
-      if (skip && f === 33) gb.hold();
+      if (f === skip) gb.hold('B');
+      if (f === skip + 3) gb.hold();
       gb.frame();
-      const now = gb.pixels();
-      still = now.equals(last) && gb.get('blown') === blown ? still + 1 : 0; // the mine changes a little before the screen does
-      last = now;
-      blown = gb.get('blown');
-      if (gb.get('exploding') && still === 4 && blown !== seen.at(-1)) {
-        const board = read(gb);
-        seen.push(board.blown);
-        comparePixels(gb, model.flatten(model.draw(board)), now, `mine ${seen.length} going off`);
-        if (seen.length === 3) gb.shot(`exploding_${name.toLowerCase()}`);
+      const burst = gb.get('burst'), board = read(gb);
+      still = gb.get('exploding') && !burst && board.blink === blink ? still + 1 : 0; // the game decides to blink a little before the screen does
+      blink = board.blink!;
+      if (still === 4) { blinks.push(blink); comparePixels(gb, model.flatten(model.draw(board)), gb.pixels(), `${where}, just hit, ${blinks.length}`); }
+      if (burst && burst !== pictures.at(-1)) {
+        pictures.push(burst);
+        const want = model.draw(board);
+        comparePixels(gb, model.flatten(want), gb.pixels(), `${where}, picture ${burst} of the burst`);
+        most = Math.max(most, want.sprites.length);
+        if (i === 1) gb.shot(`burst_${name.toLowerCase()}${part}_${burst}`);
       }
       if (f > 10 && !gb.get('busy')) { longest = Math.max(longest, f); break; }
     }
+    gb.hold();
     settle(gb);
-    const visible = before.view.slice(0, pose.full).filter((c) => mine[c] && before.mark[c] === COVERED);
-    check(new Set(seen).size === seen.length && seen.every((c) => visible.includes(c)), `went off: ${seen}, and in view were ${visible}`);
-    check(skip ? seen.length < 4 : seen.length === Math.min(7, visible.length), `${seen.length} went off, with ${visible.length} in view`);
-    most = Math.max(most, seen.length);
-    check(read(gb).mark.join() === before.mark.map((m, c) => (c === seen[0] ? OPENED : m)).join(), 'the board was not put back');
-    checkScreen(gb, 'after the mines went off');
+    const after = read(gb);
+    check(after.state === LOST && mine[after.blown], `${where}: no mine blew up`);
+    check(pictures.join() === [1, 2, 3, 4, 5].slice(0, skip > 200 ? 5 : pictures.length).join(), `${where}: it showed pictures ${pictures}`);
+    check(blinks.join() === [false, true, false, true, false].slice(0, skip > 200 ? 5 : blinks.length).join(), `${where}: the mines blinked ${blinks}`);
+    if (after.view.indexOf(after.blown) >= full) behind++;
+    seen.add(after.pose);
+    checkScreen(gb, `${where}, after the burst`);
+    for (let k = 0; k < 60; k++) { gb.frame(); lit |= 1 << gb.get('glow'); if (k % 6 === 0) checkScreen(gb, `${where}, glowing`); }
+    turnBy(gb, DIRS[pick(4)]);
+    checkScreen(gb, `${where}, after a turn`);
     press(gb, 'start');
+    check(gb.get('state') === READY && !gb.get('near_only'), `${where}: the next game did not start with its numbers shown`);
+    checkScreen(gb, `${where}, the next game`);
   }
-  return `up to ${most} went off, over in ${longest} frames`;
+  check(lit === (1 << model.GLOWS) - 1, 'the embers did not glow');
+  check(behind > 0, 'never hit a mine that was out of view');
+  check(seen.size === poses.length, `only saw poses ${[...seen]}`);
+  check(longest <= 100, `it took ${longest} frames`);
+  return `${seen.size} poses, up to ${most} sprites, ${behind} out of view, over in ${longest} frames`;
+});
+
+test('whatever is in memory at the start, the first level is ready, with its numbers shown', async () => {
+  for (const junk of [0, 0xff, 0x5a]) {
+    const gb = await bootRom(game);
+    for (let at = 0xc000; at < 0xe000; at++) gb.poke(at, junk);
+    gb.frame(40);
+    check(gb.get('state') === READY && gb.get('shape') === 0 && !gb.get('near_only'), `memory full of ${junk} spoiled the start`);
+    checkScreen(gb, `memory full of ${junk}`);
+  }
 });
 
 test('SELECT hides numbers away from the cursor', async () => {
@@ -456,6 +492,9 @@ test('SELECT hides numbers away from the cursor', async () => {
   check(gb.get('near_only') === 1, 'SELECT did nothing');
   for (const dir of ['down', 'down', 'right', 'up'] as const) { press(gb, dir); checkScreen(gb, `moved ${dir}`); }
   gb.shot('near_only');
+  press(gb, 'select');
+  check(gb.get('near_only') === 0, 'SELECT did not bring them back');
+  checkScreen(gb, 'after SELECT again');
 });
 
 test('it answers quickly, and holding a direction repeats', async () => {
