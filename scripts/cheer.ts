@@ -56,7 +56,7 @@ function inkOf(name: string, n: number): Colour {
 
 /* ---- What the game writes ----
  * times has the best time of every level, or none if it has not been solved. */
-export const MARKS: Record<string, string> = { ...Object.fromEntries([...'0123456789-'].map((c) => [c, FONT[c]])), dull: model.BADGES[2][1], gold: model.BADGES[2][1] }; // in this order in the game
+export const MARKS: Record<string, string> = { ...Object.fromEntries([...'0123456789-'].map((c) => [c, FONT[c]])), dull: model.BONUS_STAR, gold: model.BONUS_STAR }; // in this order in the game
 const markInk = (mark: string) => (mark === 'dull' ? 'n8' : mark === 'gold' ? 'star' : 'white'), left = (mark: string) => (mark.length > 1 ? 0 : 1);
 function marksOf(n: number, times: (number | null)[]) {
   const out: [mark: string, col: number, row: number][] = [], places = placesOf(n), known = levelsOf(n).map((i) => times[i]);

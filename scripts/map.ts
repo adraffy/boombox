@@ -32,8 +32,8 @@ export function nextSpot(level: number, direction: number, best: (number | null)
 const DIM = ['dim', 'mid', 'n1'], MARKED = ['n8', 'star', 'n1']; // the last colour is also the text's, which has the tiles of the game's
 const TRAIL = '........ ........ ........ .##..##. .##..##. ........ ........ ........';
 // What the game puts at a spot: a level that is not open yet, one that is, and one you have solved. Then the same for a bonus level.
-const indent = (art: string) => art.split(' ').map((r) => `.${r.slice(0, 7)}`).join(' '), [EMPTY, FULL, STAR] = model.BADGES.map(([, art]) => art);
-const MARKS = [['n8', '........ ........ ........ ..###... ..###... ..###...'], ['n1', indent(EMPTY)], ['star', indent(FULL)], ['n8', STAR], ['n1', STAR], ['star', STAR]];
+const STAR = model.BONUS_STAR;
+const MARKS = [['n8', '........ ........ ........ ..###... ..###... ..###...'], ['n1', '........ ........ .#####.. .#...#.. .#...#.. .#...#.. .#####..'], ['star', '........ ........ .#####.. .#####.. .#####.. .#####.. .#####..'], ['n8', STAR], ['n1', STAR], ['star', STAR]];
 let still: { bg: string[][]; palettes: string[][] };
 function stillMap() {
   return (still ??= (() => {

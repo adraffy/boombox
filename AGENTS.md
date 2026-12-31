@@ -42,6 +42,7 @@ scripts/emulator.ts   runs the game for the tests
 src/main.c            the controls and drawing a still shape
 src/rules.c           the rules, best times, and which level is next
 src/words.c           the line of text at the bottom
+src/win.c             the banner after a win
 src/cheer.c           shows the screens after a world and at the end
 src/map.c             shows the map
 src/turn.c            the turn animation, with turn_asm.s
@@ -50,7 +51,7 @@ src/burst.c           the shape coming apart when you hit a mine, with burst_asm
 src/text_asm.s        gives the text its own colour after a loss
 src/title.c           shows the title, with title_asm.s
 src/debug.c           the debug menu
-src/far.c             copies things from other banks for the files in the second bank: rules, words, cheer, map, title and debug
+src/far.c             copies things from other banks for the files in the second bank: rules, words, win, cheer, map, title and debug
 src/sound.c           sound effects
 tools/player/         the emulator, and a page to play in a browser. Not ours: see the licenses there
 ```
@@ -67,7 +68,9 @@ tools/player/         the emulator, and a page to play in a browser. Not ours: s
 - `WORLD` is above the level's name only until the first press. The user thought it could be noisy during a game. It takes turns in the same tiles with the small `HIDDEN`, which only shows during one.
 - The flags left and the clock are in the corners, a pixel lower than other text so that they don't touch the edge. Most of their digits are others turned over, so they need only three tiles more: see `HIGH_DIGITS` in `model.ts` before changing the font.
 - Best times (`best`) are only in memory, so they go when the console is turned off. Leaving the debug menu clears them too.
-- After a win every cell looks covered again, so the colours come back, and the mines are stars. The squares and star at the top (`badges`) are the levels of the world. A new best time makes the text gold.
+- After a win every cell looks covered again, so the colours come back. A banner comes in from the right, waits, and goes up to the top, where it turns into SOLVED!, and the mines become stars. Any button skips it. The banner is the hardware's window (`win.c`), and its squares are the first rows of the hidden screen. A new best time adds BEST! and makes the text gold.
+- SOLVED! uses the last background palette, which a win has no other use for since nothing is red then. `convert.ts` checks that. Its tiles go over spare ones, like those of the rays.
+- The cursor is yellow on a covered cell, white on an open one, and grey on a hole.
 - When the last unsolved level of a world is solved, `show_cheer` shows its times. It uses all of video memory, so `load_tiles` puts the game's back. The fireworks are a film of sprites that `cheer.ts` makes.
 - When you hit a mine, the others blink twice and the shape bursts into its blocks. The game works this out as it goes, with no ready-made pictures: blocks move by whole blocks, so every 8x8 square is two halves and each half shows one side of one block. There is a tile for every pair. See the top of `burst.c`.
 - After a loss the colours are those of embers, which slowly dim and brighten, and there are rays in place of the level's background. `tinted()` in `model.ts` and `tint()` in `main.c` have to do the same sums. The lines of text go from yellow to red with them. The 1s are drawn with the same colour as the text, so `change_text` (`text_asm.s`) swaps it between the text and the shape as the screen is drawn. The same goes for the gold text after a new best time.
@@ -79,7 +82,7 @@ tools/player/         the emulator, and a page to play in a browser. Not ours: s
 
 - Each 8x8 square has four colours, from one of eight background palettes. All eight are used. `convert.ts` stops if a square doesn't fit one.
 - Tiles are full. The squares round a shape, where the background meets it, take turns in the last 17 places, and any of the four for a background's own tiles that it doesn't use: each pose sends its own when the shape stops there. `convert.ts` stops with "too many tiles" and says how many each part needs. Stars and dots need the fewest.
-- The tiles of the rays, and of text that only a lost game shows (`LOST_ONLY`), go over some that a lost game never shows: lit cells, and dots for hidden numbers. The next game puts them back, with one dark frame. `convert.ts` finds those tiles and says how much room there is.
+- The tiles of the rays, of text that only a lost game shows (`LOST_ONLY`), and of SOLVED! go over some that a game that is over never shows: lit cells, and dots for hidden numbers. `spare_for` says whose are there. The next game puts them back, with one dark frame. `convert.ts` finds those tiles and says how much room there is.
 - 40 sprites, and only ten on a line. Whatever matters most goes first.
 - There are two places for code: the first 16 KB, which is always there, and bank 1 (`#pragma bank 1`), which goes away while another bank is swapped in. Code in bank 1 can call the first, but not anything there that swaps banks, except through `far.c`. The first is the fuller of the two, so put new code in bank 1 if you can. `make` says how much room each has.
 - The cartridge has 128 banks, and five are left. The user wants room kept for sound. `convert.ts` says how many it fills, and there are two more for code. Nearly all of it is turning pictures: about 40 KB for each way a shape can look. `SLIVER` in `model.ts` trades how good they look for space.

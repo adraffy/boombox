@@ -37,6 +37,16 @@ uint8_t *put_number(uint8_t *to, uint16_t n, uint8_t digits) {
     return put_text(to, s + i);
 }
 
+/* The time of a game that you won, and BEST! */
+uint8_t *put_time(uint8_t *to) {
+    if (limit) return put_text(put_number(to, seconds, 1), " LEFT");
+    return put_number(put_text(to, "TIME "), seconds, 3);
+}
+
+uint8_t *put_best(uint8_t *to) {
+    return put(put_text(to, "BEST"), WIN_MARK);
+}
+
 void bottom_text(uint8_t x, const char *s) {
     put_text(BOTTOM_LINE + x, s);
 }
@@ -65,9 +75,12 @@ void draw_bottom(void) BANKED {
         return;
     }
     if (state == STATE_WON) {
-        if (level == FREE) put_text(to, "SOLVED");
-        else if (limit) put_text(put_number(to, seconds, 1), " LEFT");
-        else put_number(put_text(to, "BEST "), best[level], 3);
+        if (banner) return;
+        put_time(to);
+        if (new_best) {
+            put_best(to - 32);              /* a line higher, in the colours of SOLVED! */
+            memset(to - 32 + TO_ATTRS, RED_PLACE, 5);
+        }
     } else {
         if (exploding && !heat) return;             /* the tiles for this come later */
         if (limit && !seconds) {

@@ -52,7 +52,6 @@ static void place_sprites(const turn_picture_t *p) {
         }
         obj++;
     }
-    if (state == STATE_WON) obj = place_badges(obj);
     if (arrow_side != NONE) obj = place_arrows(obj);
     for (last = shadow_OAM + MAX_SPRITES; obj != last; obj++) obj->y = 0;
 }

@@ -36,7 +36,8 @@ export interface Board {
   glow?: number;                       // how far the embers have dimmed: see tinted
   mines?: number; back?: string; theme?: number; // when they are not the shape's usual ones
   level?: number;                      // its place in LEVELS. Without one it is just a shape, picked in the debug menu
-  best?: number; isBest?: boolean; badges?: number[]; // for a win: the best time so far, whether this is it, and what is in BADGES for the levels of this world
+  best?: number; isBest?: boolean;     // for a win: the best time so far, and whether this is it
+  banner?: { x: number; y: number; landed: boolean }; // just after a win: where the banner is, and whether it has turned into the title
   menu?: [string, string];             // the line of the debug menu that is on show
   noArrows?: boolean;                  // the title has none in the corner
 }
@@ -80,6 +81,7 @@ export function colourOf(name: string, faces: number[] = [], theme = 0): Colour 
   if (name === D) return back;
   if (name === 'n1' || (mono && (name === 'n2' || name === 'n3'))) return text;
   if (mono && (name === 'yellow' || name === 'star')) return INK.white;
+  if (name === 'shade') { const to = colourOf('star', [], theme); return back.map((v, i) => Math.round(v + (to[i] - v) * 0.45)); } // the edge of SOLVED!
   if (INK[name]) return INK[name];
   const side = 'tlr'.indexOf(name[1]);
   return faceColour(faces[side], side, name[0] === 'R', theme);
@@ -89,8 +91,9 @@ export const BG_PALETTES = [
   [D, 'Ct', 'Rt', 'n1'], [D, 'Cl', 'Rl', 'n1'], [D, 'Cr', 'Rr', 'n1'],
   [D, 'Ct', 'Cl', 'Rl'], [D, 'Rt', 'Cl', 'Rl'],   // where the top meets the left
   [D, 'Ct', 'Cr', 'Rr'], [D, 'Rt', 'Cr', 'Rr'],   // where the top meets the right
-  [D, 'Cl', 'Rl', 'n3'],                          // red on the left face
+  [D, 'Cl', 'Rl', 'n3'],                          // red on the left face, and the flag in the corner
 ];
+export const WON_PALETTE = [D, 'shade', 'star', 'white'], RED_PLACE = 7; // a win shows nothing red, so SOLVED! gets the place of the last one
 // The first colour of a sprite palette is see-through. 9 shares the palette of 7. The cursor uses the first one.
 export const SPRITE_PALETTES = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => (n === 1 ? [D, 'n1', 'yellow', D] : [D, `n${n}`, D, 'white']));
 
@@ -298,9 +301,7 @@ export function isOpen(level: number, best: (number | null)[]): boolean {
 }
 export const usual = (shape: number) => LEVELS.find((l) => l.number && l.shape === shape)!; // the level that a shape belongs to
 export const labelOf = ({ world, number }: Level) => (number ? `${world + 1}-${number}` : 'BONUS');
-// After a win, the top of the screen has a square for each level of the world and a star for its bonus level: not solved yet, then solved.
-export const BADGES: [ink: string, art: string][] = [['n8', '........ ........ #####... #...#... #...#... #...#... #####...'], ['star', '........ ........ #####... #####... #####... #####... #####...'],
-  ...['n8', 'star'].map((ink): [string, string] => [ink, '...##... ...##... ######## .######. ..####.. .######. .##..##.'])];
+export const BONUS_STAR = '...##... ...##... ######## .######. ..####.. .######. .##..##.'; // a bonus level, on the map and at the end
 export const CELLS = 96, NEAR = 10; // the most cells a shape has, and the most that touch one cell
 export const NORMALS = [[0, 0, 1], [0, 1, 0], [1, 0, 0], [0, 0, -1], [-1, 0, 0], [0, -1, 0]]; // top, left, right, and what is behind them
 export const add = (p: Vec, q: Vec, k = 1): Vec => p.map((v, i) => v + q[i] * k + 0), sum = (p: Vec) => p[0] + p[1] + p[2];
@@ -560,9 +561,9 @@ const minesOf = ({ shape, mines }: Board) => mines ?? SHAPES[shape].mines;
 export const poseOf = (board: Pick<Board, 'shape' | 'pose'>) => shapeOf(board.shape).poses[board.pose];
 
 // What a cell shows. isClose means it is next to the cursor, or under it.
-export function contents({ state, mark, mine, count, nearOnly, blown, blink }: Board, id: number, isClose: boolean): CellLook {
+export function contents({ state, mark, mine, count, nearOnly, blown, blink, banner }: Board, id: number, isClose: boolean): CellLook {
   if (mark[id] === HOLE) return { base: 'hole', picture: null };
-  if (state === WON) return { base: 'covered', picture: mine[id] ? 'star' : null }; // the colours come back, and the flags are stars
+  if (state === WON) return { base: 'covered', picture: mine[id] && !banner ? 'star' : null }; // the colours come back, and the flags are stars
   if (mark[id] === OPENED) return { base: 'open', picture: mine[id] ? (id === blown ? 'blast' : 'boom') : count[id] && nearOnly && state <= PLAY && !isClose ? 'dot' : count[id] || null };
   if (mark[id] === FLAGGED) return { base: 'covered', picture: state === LOST && !mine[id] ? 'cross' : 'flag' };
   return state === LOST && mine[id] ? { base: 'open', picture: blink ? 'boom' : 'mine' } : { base: 'covered', picture: null };
@@ -584,10 +585,10 @@ function writeSmall(bg: string[][], word: string[], col: number, { x, y, row = 1
 }
 // Where a letter starts in its square. 6 and 9 are a pixel further right, so that each is the other one turned over: see HIGH_DIGITS.
 export const letterX = (ch: string) => (ch === '6' || ch === '9' ? 2 : 1);
-function writeText(bg: string[][], s: string | number, col: number, row: number) {
+function writeText(bg: string[][], s: string | number, col: number, row: number, ink = 'n1') {
   [...String(s)].forEach((ch, k) => {
     clearSquare(bg, col + k, row);
-    FONT[ch]?.split(' ').forEach((r, y) => [...r].forEach((c, x) => { if (c === '#') bg[row * 8 + y][(col + k) * 8 + x + letterX(ch)] = 'n1'; }));
+    FONT[ch]?.split(' ').forEach((r, y) => [...r].forEach((c, x) => { if (c === '#') bg[row * 8 + y][(col + k) * 8 + x + letterX(ch)] = ink; }));
   });
 }
 /* The flags left and the clock are in the corners, a pixel lower than other text so that they don't touch the edge of the screen.
@@ -602,18 +603,45 @@ function writeHigh(bg: string[][], s: string | number, col: number) {
   [...String(s)].forEach((ch, k) => { clearSquare(bg, col + k, 0); HIGH_DIGITS[+ch].forEach((r, y) => [...r].forEach((c, x) => { if (c === '#') bg[1 + y][(col + k) * 8 + x + 1] = 'n1'; })); });
 }
 function writeTop(bg: string[][], board: Board, flag = 'n3') {
-  const { mark, seconds } = board;
+  const { mark, seconds, banner } = board;
+  if (board.state === WON) { if (!banner || banner.landed) writeSolved(bg, 0); return; }
   clearSquare(bg, 0, 0);
   HIGH_FLAG.forEach((r, y) => [...r].forEach((c, x) => { if (c === 'o' || c === '#') bg[1 + y][1 + x] = c === 'o' ? 'Cl' : flag; }));
   writeHigh(bg, minesOf(board) - mark.filter((m) => m === FLAGGED).length, 1);
   writeHigh(bg, pad(seconds), 17);
   const level = levelOf(board), label = level && labelOf(level);
-  if (label && board.state !== WON) writeText(bg, label, label.length < 5 ? 8 : 7, 1);
-  else if (label) for (let i = 0; i < 8; i++) clearSquare(bg, 6 + i, 1); // for the badges
+  if (label) writeText(bg, label, label.length < 5 ? 8 : 7, 1);
   if (level?.number && board.state === READY) writeSmall(bg, WORLD, WORLD_AT.col, WORLD_AT); // only until you start, since it is a lot to have above the shape
 }
-export const badgeSprites = (badges: number[]): Sprite[] => badges.map((n, i) => ({ x: W / 2 - badges.length * 4 + i * 8, y: 8, pixels: BADGES[n][1].split(' ').flatMap((r, y) => [...r].flatMap((c, x): Pixel[] => (c === '#' ? [[x, y, BADGES[n][0]]] : []))) }));
 const pad = (n: number) => String(n).padStart(3, '0');
+/* ---- After a win ----
+ * A banner comes in from the right, stays a while, and goes up to the top. There it turns into the title, and the stars show. It is a
+ * window: a part of the screen that the hardware draws over the rest. Each y and x here is for one frame. */
+export const SOLVED = 'SOLVED!', SOLVED_AT = 3, SOLVED_WIDE = SOLVED.length * 2; // letters twice as big as others, two squares each way
+const BIG_MARK = '..#.. ..#.. ..#.. ..#.. ..#.. ..... ..#..';
+function writeSolved(bg: string[][], row: number) {
+  for (let i = 0; i < SOLVED_WIDE * 2; i++) clearSquare(bg, SOLVED_AT + (i >> 1), row + (i & 1));
+  for (const [by, ink] of [[1, 'shade'], [0, 'star']] as const) [...SOLVED].forEach((ch, k) => (ch === '!' ? BIG_MARK : FONT[ch]).split(' ').forEach((r, y) => [...r].forEach((c, x) => {
+    if (c === '#') for (let i = 0; i < 4; i++) bg[row * 8 + y * 2 + (i >> 1) + by][(SOLVED_AT + k * 2) * 8 + 3 + x * 2 + (i & 1) + by] = ink;
+  })));
+}
+export const MARK = '!', BANNER_ROWS = 5, BANNER_TALL = 39, BANNER_Y = 56, BANNER_FRAMES = 76;
+const EDGE = 3, IN = 14, UP = 14, part = (n: number, of: number) => Array.from({ length: n }, (_, i) => 1 - (i + 1) / of);
+export const BANNER_IN = part(IN, IN).map((k) => Math.round(W * k * k)), BANNER_UP = part(UP, UP).map((k) => Math.round(BANNER_Y * (1 - (1 - k) ** 2)));
+// The time, and whether it is the best one, or what that is.
+export function bannerText(board: Board): string {
+  const level = levelOf(board), time = level?.time ? `${board.seconds} LEFT` : `TIME ${pad(board.seconds)}`;
+  return time + (!level ? '' : board.isBest ? '  BEST!' : `  BEST ${level.time ? board.best : pad(board.best!)}`);
+}
+function writeMark(bg: string[][], col: number, row: number) { writeText(bg, ' ', col, row); BIG_MARK.split(' ').forEach((r, y) => [...r].forEach((c, x) => { if (c === '#') bg[row * 8 + y][col * 8 + x + 1] = 'white'; })); }
+export function bannerOf(text: string): string[][] {
+  const px = Array.from({ length: BANNER_ROWS * 8 }, () => Array<string>(W).fill(D)), col = (21 - text.length) >> 1;
+  px[EDGE].fill('star'); px[BANNER_TALL - 1 - EDGE].fill('star');
+  writeSolved(px, 1);
+  writeText(px, text.replace(MARK, ' '), col, 3, 'white');
+  if (text.includes(MARK)) writeMark(px, col + text.indexOf(MARK), 3);
+  return px;
+}
 // What START does, at the end of the bottom line.
 function writeNext(bg: string[][], board: Board) {
   const level = levelOf(board), s = !level || (board.state === LOST && level.number) ? '' : 'NEXT>';
@@ -621,7 +649,9 @@ function writeNext(bg: string[][], board: Board) {
 }
 function writeWon(bg: string[][], board: Board) {
   const level = levelOf(board);
-  writeText(bg, !level ? 'SOLVED' : level.time ? `${board.seconds} LEFT` : `BEST ${pad(board.best!)}`, 1, 17);
+  if (board.banner) return; // they come with the stars
+  writeText(bg, level?.time ? `${board.seconds} LEFT` : `TIME ${pad(board.seconds)}`, 1, 17);
+  if (board.isBest) { writeText(bg, 'BEST', 1, 16, 'white'); writeMark(bg, 5, 16); }
   writeNext(bg, board);
 }
 function writeLost(bg: string[][], board: Board) {
@@ -673,7 +703,7 @@ function arrowSprites(side: number, theme: number): Sprite[] {
 
 const themeOf = (board: Board) => board.theme ?? usual(board.shape).theme;
 // The text is gold when the time is a new best.
-const wonNames = (board: Board): Record<string, Colour> | undefined => (board.state === WON && board.isBest ? { text: colourOf('star', [], themeOf(board)) } : undefined);
+const wonNames = (board: Board): Record<string, Colour> | undefined => (board.state === WON && board.isBest && !board.banner ? { text: colourOf('star', [], themeOf(board)) } : undefined);
 
 export function draw(board: Board): Shot {
   if (board.burst) return drawBurst(board);
@@ -681,7 +711,7 @@ export function draw(board: Board): Shot {
   const here = view[cursor], close = new Set([here, ...near[here]]), over = state === WON || state === LOST;
   // The cursor comes first, so it is in front. After a loss it stays on the mine you hit, and the explosion is next.
   const hit = state === LOST ? view.indexOf(blown) : -1, looks: CellLook[] = [];
-  const isIdle = !over && mark[here] === HOLE;
+  const yellow = over ? undefined : mark[here] === HOLE ? INK.idle : mark[here] === OPENED ? INK.white : undefined; // the cursor's colour, if it is another
   const sprites = !over ? cursorSprites(pose, cursor) : hit >= 0 && hit < pose.full ? [...cursorSprites(pose, hit), ...blastSprites(pose, hit)] : [];
   for (let s = 0; s < pose.seen; s++) {
     let { base, picture } = contents(board, view[s], close.has(view[s]));
@@ -704,9 +734,9 @@ export function draw(board: Board): Shot {
     writeSmall(bg, HIDDEN, HIDDEN_AT.col);
   }
   if (!board.menu && state === READY) if (levelOf(board)) writeText(bg, 'MAP>', 15, 17); else writeText(bg, 'START', 14, 17);
-  if (state === WON && board.badges) sprites.push(...badgeSprites(board.badges));
+  if (board.banner) { const { x, y } = board.banner; bannerOf(bannerText(board)).slice(0, BANNER_TALL).forEach((row, v) => { for (let u = 0; u + x < W; u++) bg[y + v][x + u] = row[u]; }); }
   if (!over && !board.menu && !board.noArrows && sprites.length <= 40 - ARROW_PLACES.length) sprites.push(...arrowSprites(pose.faces[cursor].side, theme));
-  return { bg, ...dropCrowded(sprites), faces: facing.slice(0, 3), look: lookOf(board), glow: board.glow, theme, names: isIdle ? { yellow: INK.idle } : wonNames(board) };
+  return { bg, ...dropCrowded(sprites), faces: facing.slice(0, 3), look: lookOf(board), glow: board.glow, theme, names: yellow ? { yellow } : wonNames(board) };
 }
 
 /* ---- The burst ----
@@ -917,7 +947,6 @@ export function drawTurn(board: Board, turn: number, step: number): Shot {
     const [x, y] = spot;
     sprites.push({ x: x - +(name === 'star'), y, pixels: PICTURES[name].split(' ').flatMap((row, v) => [...row].flatMap((c, u): Pixel[] => (c === '.' ? [] : [[u, v, c === 'o' || c === 's' ? D : c === 'r' ? 'n8' : spriteInk(name, theme)]]))) });
   });
-  if (board.state === WON && board.badges) sprites.push(...badgeSprites(board.badges));
   if (hasArrows) sprites.push(...arrowSprites(poseOf(board).faces[board.cursor].side, theme)); // the same ones until it stops
   const names: Record<string, Colour> = { Cl: faceColour(board.facing[1], 1, false, theme), ...wonNames(board) };
   plan.order.forEach((side, i) => { if (side !== undefined) for (const open of [false, true]) names[`${open ? 'R' : 'C'}${i}`] = turnColour(plan, i, at.facing[side], open, theme); });

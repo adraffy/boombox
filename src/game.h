@@ -54,7 +54,6 @@ uint8_t picture_in(uint8_t id, uint8_t is_close);  /* the picture a cell shows, 
 uint8_t *hidden_screen(void);
 void draw_top(void);
 const uint8_t *near_of(uint8_t id);
-OAM_item_t *place_badges(OAM_item_t *obj);
 extern uint8_t arrow_side;
 OAM_item_t *place_arrows(OAM_item_t *obj);
 uint8_t side_of(uint8_t slot);      /* 0 top, 1 left, 2 right */
@@ -82,7 +81,7 @@ void draw_burst(uint8_t n);
 /* rules.c. See there. */
 #define FREE       255
 #define NOT_SOLVED 0xFFFF
-extern uint8_t level, limit, new_best, badges[MOST_BADGES], badge_count, safe_total;
+extern uint8_t level, limit, new_best, safe_total;
 extern uint16_t best[LEVELS];
 extern char label[6];
 void choose_level(void) BANKED;
@@ -93,15 +92,20 @@ void time_up(void) BANKED;
 void forget_times(void) BANKED;
 uint8_t next_level(void) BANKED;
 
+extern uint8_t banner;              /* win.c. BANNER_ON while it is there, BANNER_UP once SOLVED! is in its place, and 0 once the stars show too */
+enum { BANNER_ON = 1, BANNER_UP };
+void show_banner(void) BANKED;
 uint8_t show_map(uint8_t from) BANKED;              /* map.c */
 void show_cheer(uint8_t n) BANKED;                  /* cheer.c. The next one can only be called from CODE_BANK */
 void send_all(uint8_t rom_bank, uint8_t bank, uint8_t tile, const uint8_t *from, uint8_t count);
 #define ROWS_18 (18 * 32)                           /* a whole screen of a tile map */
-void draw_bottom(void) BANKED;                      /* words.c. The next five can only be called from CODE_BANK */
+void draw_bottom(void) BANKED;                      /* words.c. The next seven can only be called from CODE_BANK */
 void bottom_text(uint8_t x, const char *s);
 void bottom_name(uint8_t x, const char *s);         /* up to a space */
 uint8_t *put_text(uint8_t *to, const char *s);      /* to is in MAP_TILES. These return the place after it */
 uint8_t *put_name(uint8_t *to, const char *s);
+uint8_t *put_time(uint8_t *to);
+uint8_t *put_best(uint8_t *to);
 uint8_t *put_number(uint8_t *to, uint16_t n, uint8_t digits);       /* with zeros in front, if it takes them */
 
 /* Swap in CODE_BANK before calling these. show_title says whether SELECT was down when START was pressed. The rest are in debug.c. */

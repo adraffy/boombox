@@ -64,10 +64,10 @@ const menuLine = (gb: GameBoy): [string, string] => {
 };
 const read = (gb: GameBoy): Board => ({ shape: gb.get('shape'), level: gb.get('level') === FREE ? undefined : gb.get('level'), theme: gb.get('theme_number'), mines: gb.get('mines'), back: model.BACK_NAMES[gb.get('level_back')], menu: gb.get('menu') ? menuLine(gb) : undefined,
   pose: gb.get('pose_number'), facing: list(gb, 'facing', 6), state: gb.get('state'), cursor: gb.get('cursor'), seconds: gb.get16('seconds'), nearOnly: !!gb.get('near_only'), exploding: !!gb.get('exploding'), blink: !!gb.get('blink'), burst: gb.get('burst'), blown: gb.get('blown'), glow: gb.get('glow'),
-  best: gb.get('level') === FREE ? undefined : bestOf(gb, gb.get('level')), isBest: !!gb.get('new_best'), badges: list(gb, 'badges', gb.get('badge_count')),
+  best: gb.get('level') === FREE ? undefined : bestOf(gb, gb.get('level')), isBest: !!gb.get('new_best'), banner: gb.get('banner') ? { x: gb.get('banner_x'), y: gb.get('banner_y'), landed: gb.get('banner') === 2 } : undefined,
   view: list(gb, 'view'), mark: list(gb, 'mark'), mine: list(gb, 'mine').map(Boolean), count: list(gb, 'count') });
 // Lets the game finish drawing, turning included.
-const settle = (gb: GameBoy) => { gb.frame(3); for (let i = 0; gb.get('busy'); i++) { check(i < (gb.get('state') === LOST ? 130 : 60), 'the game stopped answering'); gb.frame(); } gb.frame(2); };
+const settle = (gb: GameBoy) => { gb.frame(3); for (let i = 0; gb.get('busy'); i++) { check(i < (gb.get('state') === WON ? 180 : gb.get('state') === LOST ? 130 : 60), 'the game stopped answering'); gb.frame(); } gb.frame(2); };
 const press = (gb: GameBoy, key: Key) => { gb.hold(key); gb.frame(4); gb.hold(); settle(gb); };
 const turnBy = (gb: GameBoy, dir: Key) => { gb.hold('B'); gb.frame(3); gb.hold('B', dir); gb.frame(4); gb.hold('B'); settle(gb); gb.hold(); settle(gb); };
 
@@ -557,15 +557,16 @@ function putBoard(gb: GameBoy, { mine, mark, count, state, blown, nearOnly }: Pi
 
 for (const form of [...FORMS, ...COLOURFUL.slice(DIFFERENT.length)]) for (let part = 0, { shape, level, name } = form; part < (DIFFERENT.includes(form) ? 2 : 1); part++) test(`${name}: any board is drawn right (${part + 1})`, async () => {
   const gb = await boot(level), rnd = random(part + shape * 2 + 1), pick = (n: number) => (rnd() * n) | 0, seen = new Set();
-  let most = 0, slowest = 0, wasLost = false;
+  let most = 0, slowest = 0, last = 0;
   for (let i = 0; i < 60 || (seen.size < shapeOf(shape).poses.length && i < 200); i++) {
     setBoard(gb, shape * 10000 + part * 1000 + i, i, pick);
     turnBy(gb, DIRS[pick(4)]);
-    // A lost game has other tiles. Going there and back takes longer, and nothing is moving then, so those are not timed.
-    if (gb.get('state') !== LOST && !wasLost) slowest = Math.max(slowest, gb.get('frames_to_draw'));
+    // Games that are over have other tiles. Going there and back takes longer, and nothing is moving then, so those are not timed.
+    const now = gb.get('state') <= PLAY ? 0 : gb.get('state');
+    if (now === last) slowest = Math.max(slowest, gb.get('frames_to_draw'));
     if (i % 2) turnBy(gb, DIRS[pick(4)]);
     if (i % 2) slowest = Math.max(slowest, gb.get('frames_to_draw'));
-    wasLost = gb.get('state') === LOST;
+    last = now;
     press(gb, DIRS[pick(4)]);
     slowest = Math.max(slowest, gb.get('frames_to_draw'));
     const board = read(gb);
@@ -812,12 +813,15 @@ for (const { shape, level, name } of COLOURFUL) for (const part of [1, 2]) test(
 
 /* ---- Worlds ---- */
 // Solves the level on show, by going straight to the last cell and that many seconds.
-function win(gb: GameBoy, where: string, seconds: number) {
+function nearlyWon(gb: GameBoy, seconds: number) {
   const { mark, view, cursor, pose } = read(gb), last = view[cursor], cells = mark.flatMap((m, i) => (m === HOLE || i === last ? [] : [i])), mines = new Set(cells.filter((_, i) => i % 3 === pose % 3).slice(0, gb.get('mines')));
   putBoard(gb, { mark: mark.map((m, i) => (m === HOLE ? HOLE : mines.has(i) || i === last ? COVERED : OPENED)), mine: mark.map((_, i) => mines.has(i)), count: mark.map(() => 1), state: PLAY, blown: 255, nearOnly: false });
   gb.set('safe_left', 1);
   gb.set('seconds', seconds); gb.set('seconds', seconds >> 8, 1);
   gb.set('second_started', gb.get('sys_time')); gb.set('second_started', gb.get('sys_time', 1), 1);
+}
+function win(gb: GameBoy, where: string, seconds: number) {
+  nearlyWon(gb, seconds);
   press(gb, 'A');
   check(gb.get('state') === WON && gb.get16('seconds') === seconds, `${where} was not solved in ${seconds} seconds`);
   checkScreen(gb, `${where}, solved`);
@@ -847,18 +851,16 @@ function watchSlide(gb: GameBoy, from: number, where: string) {
 }
 const startNow = (gb: GameBoy) => { gb.hold('start'); gb.frame(4); gb.hold(); };
 
-for (let world = 0; world < WORLDS; world++) test(`world ${world + 1}: solving it all, the badges, the screen after it, and what comes next`, async () => {
-  const gb = await boot(CUBE, 30, true), mine = LEVELS.flatMap((l, i) => (l.world === world ? [i] : [])), solved = new Set<number>();
+for (let world = 0; world < WORLDS; world++) test(`world ${world + 1}: solving it all, the screen after it, and what comes next`, async () => {
+  const gb = await boot(CUBE, 30, true), mine = LEVELS.flatMap((l, i) => (l.world === world ? [i] : []));
   menuTo(gb, ROW.MINES); press(gb, 'left'); menuTo(gb, ROW.LEVEL);
   while (gb.get('level') !== mine[0]) press(gb, world > 2 ? 'left' : 'right');
   press(gb, 'A');
   for (const [i, level] of mine.entries()) {
     const { number, time } = LEVELS[level], where = `level ${labelOf(LEVELS[level])}`, isLast = level === mine.at(-1);
-    check(gb.get('level') === level && gb.get('state') === READY && !gb.get('badge_count'), `${where} is not ready`);
+    check(gb.get('level') === level && gb.get('state') === READY, `${where} is not ready`);
     win(gb, where, 41 + i * 13);
-    solved.add(level);
     check(bestOf(gb, level) === (gb.get16('seconds')) && gb.get('new_best') === 1, `${where}: the time was not kept`);
-    check(list(gb, 'badges', gb.get('badge_count')).join() === mine.map((l) => (LEVELS[l].number ? 0 : 2) + +solved.has(l)).join(), `${where}: the badges are wrong`);
     gb.shot(`won_${world + 1}_${number || 'bonus'}`);
     for (const dir of ['left', 'up'] as const) { press(gb, dir); checkScreen(gb, `${where}, solved and turned ${dir}`); }
     check(!!time === !number, 'the clock goes the wrong way');
@@ -900,6 +902,56 @@ test('a world is done once every level is solved, in any order, and doing the la
   next(first + 2, 'one in the middle, which is all but the bonus level', true);
   next(first, 'the first level again', false);
   next(last, 'the last level again', true);
+});
+
+// Opens the last cell and compares every frame with the banner on it. Presses key once the banner has been there for skip frames.
+function watchBanner(gb: GameBoy, where: string, skip = 999, key: Key = 'B'): string[] {
+  const at: string[] = [];
+  let held = 0;
+  gb.hold('A');
+  for (let i = 0; gb.get('state') !== WON || gb.get('banner') || i < 8; i++) {
+    check(i < 180, `${where}: the banner did not go`);
+    gb.frame();
+    if (i === 4) gb.hold();
+    const { banner } = read(gb);
+    if (!banner || (banner.x === 160 && !banner.landed)) continue; // the shape is still being drawn
+    at.push(banner.landed ? 'title' : `${banner.x},${banner.y}`);
+    if (skip === 999 || at.length > skip) comparePixels(gb, model.flatten(model.draw(read(gb))), gb.pixels(), `${where}, the banner's frame ${at.length} at ${at.at(-1)}`);
+    if (at.length === skip) { gb.hold(key); held = 1; }
+  }
+  if (held) { gb.frame(2); gb.hold(); }
+  return at;
+}
+for (const part of [0, 1]) test(`a win: the banner comes in, goes up and turns into SOLVED!, and every frame is right (${part + 1})`, async () => {
+  const gb = await boot(CUBE, 30, true), bonus = LEVELS.findIndex((l) => l.world === 1 && !l.number), steps = [...model.BANNER_IN.map((x) => `${x},${model.BANNER_Y}`), ...Array(model.BANNER_FRAMES).fill(`0,${model.BANNER_Y}`), ...model.BANNER_UP.map((y) => `0,${y}`)].slice(0, -1); // the title is already there under the last one
+  menuTo(gb, ROW.MINES); press(gb, 'left'); press(gb, 'A');
+  const runs: [level: number, seconds: number][] = part ? [[bonus, 41], [bonus, 7], [LEVELS.findIndex((l) => l.world === 3), 123]] : [[CUBE, 61], [CUBE, 75], [LEVELS.length - 1, 999], [0, 8]];
+  for (const [level, seconds] of runs) {
+    const where = `${labelOf(LEVELS[level])} in ${seconds} seconds`;
+    goToLevel(gb, level ? 0 : 1); goToLevel(gb, level);
+    nearlyWon(gb, seconds);
+    const at = watchBanner(gb, where);
+    check(at.filter((a) => a !== 'title').join(' ').startsWith(steps.join(' ')) && at.includes('title'), `${where}: the banner went ${at.join(' ')}`);
+    settle(gb);
+    checkScreen(gb, `${where}, after the banner`);
+    gb.shot(`solved_${level}_${seconds}`);
+    for (const dir of ['right', 'down'] as const) { press(gb, dir); checkScreen(gb, `${where}, turned ${dir}`); }
+  }
+});
+
+test('a win: any button takes the banner away, and START goes straight on', async () => {
+  const gb = await boot(CUBE, 30, true);
+  menuTo(gb, ROW.MINES); press(gb, 'left'); press(gb, 'A');
+  for (const [skip, key] of [[1, 'B'], [9, 'A'], [14, 'left'], [50, 'select'], [92, 'A'], [101, 'up'], [3, 'start'], [60, 'start'], [96, 'start']] as [number, Key][]) {
+    goToLevel(gb, 1); goToLevel(gb, 0);
+    nearlyWon(gb, 30);
+    const where = `${key} after ${skip} frames`, at = watchBanner(gb, where, skip, key);
+    check(at.length < skip + 8, `${where}: the banner stayed for ${at.length - skip} frames more`);
+    settle(gb);
+    if (key === 'select') { checkMap(gb, where); playFromMap(gb, where); goToLevel(gb, 1); continue; }
+    check(gb.get('state') === (key === 'start' ? READY : WON) && gb.get('level') === +(key === 'start'), `${where} did not do what it should`);
+    checkScreen(gb, where);
+  }
 });
 
 test('best times: only a better one replaces it, and only that is gold', async () => {

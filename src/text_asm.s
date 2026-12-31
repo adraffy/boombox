@@ -1,7 +1,7 @@
 ; Colours. change_text gives the lines of text one of their own after a loss: main.c explains.
         .module text_asm
 
-        .globl _text_colours
+        .globl _text_colours, _end_band
 
 TEXT_TOP    = 16                ; as in model.ts
 TEXT_BOTTOM = 136
@@ -34,6 +34,17 @@ _change_text::
         ldh     (c), a
         ld      a, d
         ldh     (c), a
+        ret
+
+; void end_band(void)
+; Runs on the last line of the banner after a win, and turns the window off at the end of it: see win.c.
+_end_band::
+        ldh     a, (0xFF41)
+        and     a, #3
+        jr      nz, _end_band
+        ldh     a, (0xFF40)
+        and     a, #0xDF
+        ldh     (0xFF40), a
         ret
 
 ; void send_palettes(uint8_t port, const palette_color_t *from)

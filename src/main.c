@@ -89,13 +89,14 @@ static uint8_t bottom_tiles[20], bottom_attrs[20];
 
 /* ---- The background ----
  * Each level has one: a few tiles, and a map that says where they go. The shape's squares are put over it.
- * After a loss there are rays instead. They have many more tiles, which go over some that only a game still going needs. */
+ * After a loss there are rays instead. They have many more tiles, which go over some that only a game still going needs. So do those
+ * of SOLVED! after a win. */
 static uint8_t back;                      /* its number in backdrops */
 static backdrop_t backdrop;               /* and what is there */
 static uint8_t back_shown = NONE;         /* the level's one whose tiles are in video memory */
-static uint8_t rays_ready;                /* whether the tiles of the rays are there too */
-static uint8_t top_on[2];                 /* what rows 0 and 1 of each screen have: the background, plus TOP_WON or TOP_READY, or NONE */
-enum { TOP_READY = 64, TOP_WON = 128 };
+static uint8_t spare_for;                 /* STATE_LOST or STATE_WON if the tiles that one of those needs are there too, or 0 */
+static uint8_t top_on[2];                 /* what rows 0 and 1 of each screen have: the background, plus one of these, or NONE */
+enum { TOP_READY = 64, TOP_WON = 128, TOP_BANNER = 192 };
 static uint8_t back_gap, back_gap_colour; /* its tile where the second digit of the mines left goes, and the colours */
 
 static void set_back(uint8_t number) {
@@ -109,8 +110,8 @@ void fill_back(uint8_t *attrs) {
     memcpy(attrs, backdrop.colours, MAP_SIZE);
 }
 
-/* The background, the flag, and the level's name, with WORLD in small letters above it until you start. After a win there is room for the badges in
- * place of the name. */
+/* The background, the flag, and the level's name, with WORLD in small letters above it until you start. After a win
+ * there is only SOLVED!, and not while the banner is there. */
 static void fill_top(void) {
     uint8_t old = CURRENT_BANK, attrs[40], tiles[40], i, x;
     const char *s = label;
@@ -121,13 +122,19 @@ static void fill_top(void) {
     memcpy(tiles + 20, backdrop.top + 32, 20);
     memcpy(attrs, backdrop.top_colours, 20);
     memcpy(attrs + 20, backdrop.top_colours + 32, 20);
-    tiles[0] = ICON_FLAG;
-    attrs[0] = ICON_FLAG_ATTR;
     x = s[4] ? 20 + 7 : 20 + 8;
-    if (*s && state == STATE_WON) {
-        s = "        ";
-        x = 20 + 6;
-    } else if (*s && state == STATE_READY && !limit) {
+    if (state == STATE_WON) {
+        s = "";
+        if (banner != BANNER_ON) for (i = 0; i < SOLVED_WIDE; i++) {
+            tiles[SOLVED_AT + i] = WIN_TITLE + i;
+            tiles[20 + SOLVED_AT + i] = WIN_TITLE + SOLVED_WIDE + i;
+            attrs[SOLVED_AT + i] = attrs[20 + SOLVED_AT + i] = RED_PLACE;
+        }
+    } else {
+        tiles[0] = ICON_FLAG;
+        attrs[0] = ICON_FLAG_ATTR;
+    }
+    if (*s && state == STATE_READY && !limit) {
         for (i = 0; i < HIDDEN_WIDTH; i++) {
             tiles[WORLD_COL + i] = hidden_tiles[i];     /* they take turns there: see send_small */
             attrs[WORLD_COL + i] = 0;
@@ -170,11 +177,12 @@ static void draw_seconds(void) {
 
 /* The mines left and the clock. */
 void draw_top(void) {
-    uint8_t left = mines - flags, tens = left / 10, which = screen == (uint8_t *)0x9C00, top = state == STATE_WON ? back | TOP_WON : state == STATE_READY ? back | TOP_READY : back;
+    uint8_t left = mines - flags, tens = left / 10, which = screen == (uint8_t *)0x9C00, top = state == STATE_WON ? banner == BANNER_ON ? back | TOP_BANNER : back | TOP_WON : state == STATE_READY ? back | TOP_READY : back;
     if (top_on[which] != top) {
         fill_top();
         top_on[which] = top;
     }
+    if (state == STATE_WON) return;
     set_high(0, tens ? tens : left);
     if (tens) {
         set_high(1, left % 10);
@@ -223,7 +231,7 @@ static palette_color_t ember_of(palette_color_t c, uint8_t level) {
 }
 
 void tint(palette_color_t *c, uint8_t n, uint8_t level) {
-    if (state == STATE_WON && new_best) c[1] = theme.star;
+    if (state == STATE_WON && new_best && !banner) c[1] = theme.star;
     if (state != STATE_LOST) return;
     c[0] = heated(BACK_RED, BACK_EMBER);
     c[1] = heated(c[1], ember_text[level]);
@@ -255,7 +263,11 @@ static void make_colours(uint8_t level) {
         *c++ = back; *c++ = covered[0]; *c++ = covered[side]; *c++ = open[side];
         *c++ = back; *c++ = open[0];    *c++ = covered[side]; *c++ = open[side];
     }
-    *c++ = back; *c++ = covered[1]; *c++ = open[1]; *c = red;
+    if (state == STATE_WON) {               /* nothing is red, so this is for SOLVED! */
+        *c++ = back; *c++ = theme.shade; *c++ = theme.star; *c = COLOUR_WHITE;
+    } else {
+        *c++ = back; *c++ = covered[1]; *c++ = open[1]; *c = red;
+    }
     colours[3] = named[1];
 }
 
@@ -283,6 +295,8 @@ void make_sprite_colours(void) {
         }
     } else if (mark[view[cursor]] == HOLE) {
         c[CURSOR_COLOUR] = COLOUR_IDLE;     /* A and B do nothing there */
+    } else if (mark[view[cursor]] == OPENED) {
+        c[CURSOR_COLOUR] = COLOUR_WHITE;
     }
 }
 
@@ -291,7 +305,7 @@ uint8_t open_here;
 uint8_t picture_in(uint8_t id, uint8_t is_close) {
     uint8_t m = mark[id], n;
     open_here = 0;
-    if (state == STATE_WON && m != HOLE) return mine[id] ? PIC_STAR : 0;      /* the colours come back, and the flags are stars */
+    if (state == STATE_WON && m != HOLE) return mine[id] && !banner ? PIC_STAR : 0;      /* the colours come back, and the flags are stars */
     if (m == OPENED) {
         open_here = 1;
         if (mine[id]) return id == blown ? PIC_BLAST : PIC_BOOM;
@@ -322,18 +336,6 @@ static OAM_item_t *place_cursor(OAM_item_t *obj, uint8_t slot) {
         obj->x = x + cursor_x[piece];
         obj->tile = SPRITE_CURSOR + piece;
         obj->prop = 0;
-    }
-    return obj;
-}
-
-/* After a win: a square for each level of the world, and a star for its bonus level. */
-OAM_item_t *place_badges(OAM_item_t *obj) {
-    uint8_t i, x = 80 + 8 - (badge_count << 2);
-    for (i = 0; i < badge_count; i++, x += 8, obj++) {
-        obj->y = 8 + 16;
-        obj->x = x;
-        obj->tile = BADGE_TILE + badges[i];
-        obj->prop = badges[i] & 1 ? 0 : RED_SPRITE;     /* gold, or grey */
     }
     return obj;
 }
@@ -433,7 +435,6 @@ static void look_at_slots(void) {
         BASE2[s] = under << 1;
         BASE8[s] = under << 3;
     }
-    if (state == STATE_WON) obj = place_badges(obj);
     arrow_side = state <= STATE_PLAY && !menu ? side_of(cursor) : NONE;
     if (arrow_side != NONE && obj <= last - ARROWS) obj = place_arrows(obj);
     for (; obj != last; obj++) obj->y = 0;
@@ -515,16 +516,16 @@ void release_sprites(void) {
 
 #define TILE_AT(n) (uint8_t *)(0x8000 + (n) * 16)
 
-/* Puts the tiles of the rays in, or the ones that were there before. That is too much to do along with everything else, and
+/* Puts the tiles of the rays or of SOLVED! in, or the ones that were there before. That is too much to do along with everything else, and
  * the squares on show may be using them, so the screen is dark for a frame. */
 static void swap_tiles(void) {
     static const palette_color_t dark[32];
     vsync();
     set_interrupts(VBL_IFLAG);
     LCDC_REG &= ~LCDCF_OBJON;
-    rays_ready = !rays_ready;
-    SWITCH_ROM(rays_ready ? BACK_BANK : TILE_BANK);
-    if (rays_ready) send(VBK_TILES, TILE_AT(RAY_FIRST), ray_tiles, RAY_TILE_COUNT);
+    SWITCH_ROM(spare_for ? BACK_BANK : TILE_BANK);
+    if (spare_for == STATE_LOST) send(VBK_TILES, TILE_AT(RAY_FIRST), ray_tiles, RAY_TILE_COUNT);
+    else if (spare_for) send(VBK_TILES, TILE_AT(RAY_FIRST), win_tiles, WIN_TILE_COUNT);
     else send(VBK_TILES, TILE_AT(RAY_FIRST), bg_tiles + RAY_FIRST * 16, RAYS_IN_ALL);
     set_bkg_palette(0, 8, dark);
     SWITCH_ROM(pose_bank);
@@ -548,7 +549,7 @@ uint8_t line_done;
 
 /* Draws everything on the hidden map, then swaps maps, sprites and colours together. */
 static void show(void) {
-    uint8_t began = (uint8_t)sys_time, wanted = state == STATE_LOST && !exploding ? BACK_RAYS : level_back, new_tiles, no_hurry, look;
+    uint8_t began = (uint8_t)sys_time, wanted = state == STATE_LOST && !exploding ? BACK_RAYS : level_back, new_tiles, no_hurry, look, spare;
     DISABLE_OAM_DMA;              /* keep the old sprites on show until the new picture is ready */
     if (back != wanted) {
         set_back(wanted);
@@ -569,7 +570,7 @@ static void show(void) {
             SWITCH_ROM(pose_bank);
         }
     }
-    if (state <= STATE_PLAY && mark[view[cursor]] == HOLE) look |= 128;
+    if (state <= STATE_PLAY) look |= mark[view[cursor]] << 6;       /* the cursor's colour. A flag's is the same as a covered cell's */
     if (burst) look_shown = NONE;           /* it changes them too */
     make_colours(glow);
     if (look != look_shown) make_sprite_colours();
@@ -583,7 +584,11 @@ static void show(void) {
         SWITCH_ROM(pose_bank);
         back_shown = back;
     }
-    if (rays_ready ? state != STATE_LOST : back == BACK_RAYS) swap_tiles();
+    spare = back == BACK_RAYS ? STATE_LOST : state <= STATE_PLAY ? 0 : state == STATE_WON && !banner ? STATE_WON : spare_for;
+    if (spare != spare_for) {
+        spare_for = spare;
+        swap_tiles();
+    }
     no_hurry = new_tiles || (state != STATE_PLAY && look != look_shown);    /* these have the most to send */
     if (no_hurry) {
         start_copy(VBK_TILES, MAP_TILES);
@@ -660,7 +665,7 @@ static void explode(void) {
     send(VBK_TILES, TILE_AT(RAY_FIRST), ray_tiles, RAY_TILE_COUNT);
     SWITCH_ROM(pose_bank);
     read_keys();
-    rays_ready = 1;
+    spare_for = STATE_LOST;
     start_burst();
     wait(BLAST_FRAMES);
     for (n = 0; n < BLINKS * 2 && !pressed; n++) {
@@ -674,6 +679,19 @@ static void explode(void) {
         wait(hold[n - 1]);
     }
     exploding = 0;
+    show();
+}
+
+/* ---- When you win ---- */
+
+/* The shape gets its colours back, a banner goes over it and up to the top, and then the stars show. */
+static void celebrate(void) {
+    banner = BANNER_ON;
+    show();
+    show_banner();
+    spare_for = STATE_WON;
+    top_on[0] = top_on[1] = NONE;           /* the banner was on the hidden one */
+    banner = 0;
     show();
 }
 
@@ -873,6 +891,7 @@ void main(void) {
             if (fresh & J_A) {
                 open_cell();
                 if (state == STATE_LOST) explode();
+                else if (state == STATE_WON) celebrate();
                 else changed = 1;
             }
             if ((gone & J_B) && !turned) {

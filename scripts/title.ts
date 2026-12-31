@@ -137,7 +137,7 @@ const hasLetter = (tx: number, ty: number) => withLetters.has(keyOf(tx, ty));
 function sceneOf(shot: Shot, frames: number, whole: boolean, isCube: (tx: number, ty: number) => boolean): Scene {
   const covers = new Set<string>();
   for (let ty = 0; ty < TEXT_ROW; ty++) for (let tx = 0; tx < 20; tx++) if (isCube(tx, ty + LIFT / 8) && !hasLetter(tx, ty)) covers.add(keyOf(tx, ty));
-  const inks = shot.names, names = { ...inks, in: POP_INSIDE, dark: model.colourOf(D), n8: model.colourOf('n3') };
+  const inks = shot.names, names = { ...inks, yellow: model.colourOf('yellow'), in: POP_INSIDE, dark: model.colourOf(D), n8: model.colourOf('n3') };
   const sprites = shot.sprites.map((s) => ({ x: s.x, y: s.y - LIFT, pixels: s.pixels.map(([x, y, c]): Pixel => [x, y, c === D ? 'dark' : c === 'star' ? 'yellow' : c]) })); // the cursor's yellow, since both use the same palette
   return { shot: { ...shot, sprites, names, look: null, glow: 0 }, covers, whole, frames };
 }

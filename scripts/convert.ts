@@ -189,7 +189,7 @@ for (const s of EXAMPLES) {
 }
 blastFirst.push(blastTiles.length);
 // Leaning digits go wherever there is room left: with the sprites, with the explosion, and the rest after the background tiles.
-const FIRST_PART = 96, SECOND_TILE = 32, ICON_TILE = 128 - model.ICONS.length - model.ARROWS.length - model.BADGES.length - cheer.SPARK_ART.length, ARROW_TILE = ICON_TILE + model.ICONS.length, BADGE_TILE = ARROW_TILE + model.ARROWS.length, SPARK_TILE = BADGE_TILE + model.BADGES.length;
+const FIRST_PART = 96, SECOND_TILE = 32, ICON_TILE = 128 - model.ICONS.length - model.ARROWS.length - cheer.SPARK_ART.length, ARROW_TILE = ICON_TILE + model.ICONS.length, SPARK_TILE = ARROW_TILE + model.ARROWS.length;
 const leaning: number[][] = [], leaningAt = [1, 2].flatMap((side) => [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n): { tile: number; bank: number; last?: boolean } => {
   const tile = drawn(model.artOf(n, side), 1);
   if (sprites.length < SECOND_TILE) return { tile: sprites.push(tile) - 1, bank: 0 };
@@ -204,7 +204,7 @@ const lastPicture = sprites[PIC('blast') - 1], starTile = drawn(model.PICTURES.s
 
 /* ---- Where tiles go in video memory ----
  * Bank 0, 0x9000: the shape's tiles, 0 to 127. 0x8800: text, more of the shape's tiles, and some leaning digits, 128 to 255.
- * Bank 0, 0x8000: sprites, then the second part of the middle turning picture, and at the end the debug menu's icons, the badges and the sparks.
+ * Bank 0, 0x8000: sprites, then the second part of the middle turning picture, and at the end the debug menu's icons, the arrows and the sparks.
  * Bank 1, 0x8000: the first part of the middle turning picture, then the explosion and more leaning digits. 0x8800 and up: the other two,
  * which end before tile MORE_FIRST at 0x9000. After that come any more of the shape's tiles, and then the squares round it. */
 const MORE_FIRST = 58, leaningFirst = 256 - leaning.length, shapeTiles = tiles.length - textTiles;
@@ -229,6 +229,17 @@ const RAY_ROOM = Math.min(spare.length, leaningFirst - RAY_FIRST), RAYS_IN_ALL =
 console.log(`boombox: after a loss, ${rayArt.length} for the rays, ${lostTiles.length} for text and up to ${RAY_RIM_TILES} where they meet the shape: ${RAYS_IN_ALL}, and room for ${RAY_ROOM}`);
 if (RAYS_IN_ALL > RAY_ROOM) throw new Error('too many tiles for the rays');
 if (!rimsFit || blastTiles.length > 128 - FIRST_PART || sprites.length > SECOND_TILE) throw new Error('too many tiles');
+
+/* ---- After a win ----
+ * The banner's two lines, the mark after BEST, and SOLVED!. They go over spare tiles as well, in the palette that only red things use. */
+for (const [i, squares] of poseSquares.entries()) for (const q of squares) for (const [n, t] of q.table.entries()) {
+  const isWon = [(n / BASES.length) | 0, n % BASES.length].every((l) => BASES[l] === 'covered' || BASES[l] === 'hole');
+  if (isWon && (t.attr & 7) === model.RED_PLACE) throw new Error(`pose ${i} needs red after a win`);
+}
+const winArt = model.bannerOf(''), winTile = (tx: number, ty: number, px = winArt) => bytes(Array.from({ length: 8 }, (_, y) => px[ty * 8 + y].slice(tx * 8, tx * 8 + 8).map((c) => model.WON_PALETTE.indexOf(c))));
+const winTiles = [winTile(0, 0), winTile(0, model.BANNER_ROWS - 1), winTile((21 - 1) >> 1, 3, model.bannerOf(model.MARK)), ...[1, 2].flatMap((ty) => Array.from({ length: model.SOLVED_WIDE }, (_, i) => winTile(model.SOLVED_AT + i, ty)))];
+if (winTiles.length > RAYS_IN_ALL) throw new Error('too many tiles for a win'); // that is how many come back for the next game
+
 const placed = Array.from({ length: 256 }, () => Array(16).fill(0));
 tiles.forEach((t, i) => { if (!isMore(i)) placed[place(i)] = t; });
 leaning.forEach((t, i) => { placed[leaningFirst + i] = t; });
@@ -341,7 +352,7 @@ const backs = model.BACK_NAMES.map((name) => {
   if (art.length > model.BACK_TILES) throw new Error(`the background ${name} has too many tiles`);
   return [rows(2, 18), none(16), rows(0, 2), none(2), fill(art.map((t) => bytes(t.split(' ').map((r) => [...r].map(inkNumber)))), model.BACK_TILES, Array(16).fill(0)).flat()].map((data) => backBank.put(data));
 });
-const rayPlaces = rayMap.map((t) => RAY_FIRST + (rayNumber.get(t.tile) ?? 0)), rayColours = rayMap.map((t) => t.attr), rayTilesAt = backBank.put([...rayArt, ...lostTiles].flat(), 16), smallTilesAt = backBank.put([...hidden.map((t) => tiles[t]), ...worldTiles].flat(), 16);
+const rayPlaces = rayMap.map((t) => RAY_FIRST + (rayNumber.get(t.tile) ?? 0)), rayColours = rayMap.map((t) => t.attr), rayTilesAt = backBank.put([...rayArt, ...lostTiles].flat(), 16), smallTilesAt = backBank.put([...hidden.map((t) => tiles[t]), ...worldTiles].flat(), 16), winTilesAt = backBank.put(winTiles.flat(), 16);
 backs.push([...[rayPlaces.slice(64), rayColours.slice(64), rayPlaces.slice(0, 64), rayColours.slice(0, 64)].map((data) => backBank.put(data)), 0]); // these tiles are sent in another way
 const nearAt = different.map((s) => { const data = s.near.flatMap((n) => fill(n, NEAR, 255)); const to = first.bytes.length + data.length > BANK_BYTES ? bank! : first; return { bank: to.number, at: to.put(data) }; });
 
@@ -355,7 +366,7 @@ const rooms: Bank[] = [], store = (data: number[], align = 1) => {
 const faces = [0, 1, 2, 3, 4, 5], plans = [0, 1, 2].flatMap((axis) => Array.from({ length: TURN_STEPS }, (_, i) => model.turnPlan(axis, i + 1)));
 const colourOf = (theme: number) => (name: string) => rgb(model.colourOf(name, [], theme)), mapOf = <T>(f: (theme: number) => T) => THEMES.map((_, i) => f(i));
 // This is a theme_t: see below.
-const themesAt = store(mapOf((t) => [...[false, true].flatMap((open) => faces.flatMap((f) => [0, 1, 2].map((side) => rgb(model.faceColour(f, side, open, t))))), ...SPRITE_PALETTES.flat().map(colourOf(t)), ...[D, 'n1', 'n3', 'star'].map(colourOf(t))].flatMap(word)
+const themesAt = store(mapOf((t) => [...[false, true].flatMap((open) => faces.flatMap((f) => [0, 1, 2].map((side) => rgb(model.faceColour(f, side, open, t))))), ...SPRITE_PALETTES.flat().map(colourOf(t)), ...[D, 'n1', 'n3', 'star', 'shade'].map(colourOf(t))].flatMap(word)
   .concat(spritePalettes(t), [0, 1, 2, 3].flatMap((kind) => PICTURE_NAMES.map((p) => {
     const ink = model.inkOf(p), side = Math.max(0, kind - 1); // the same as fitsBackground, by kind
     return +(THEMES[t].mono && (p === 'flag' || (side && +p)) ? p !== 'flag' : (ink === 'n1' && kind > 0) || (ink === 'n3' && side === 1));
@@ -401,25 +412,28 @@ const farArrays: typeof arrays = [['far_t', 'title_scenes', places(titles.film)]
   // maps: tiles then colours, without the line round the cube and then with it. The rest are for debug.c
   ['char', 'back_names', model.BACK_NAMES.flatMap((n) => [...n.toUpperCase().padEnd(8)].map((c) => `'${c}'`))], ['char', 'theme_names', THEMES.flatMap((t) => [...t.name.padEnd(8)].map((c) => `'${c}'`))],
   ['uint8_t', 'icon_at', model.ICONS.map(([col]) => col)],
-  ['uint8_t', 'icon_tiles', [...model.ICONS.flatMap((icon) => spriteTile(model.iconSprite(icon).pixels.map(([x, y]) => [x, y, 1]))), ...model.ARROWS.flatMap((art, i) => spriteTile(art.flatMap((r, y) => [...r].flatMap((c, x): [number, number, number][] => (c === '.' ? [] : [[x, y, c === '#' ? 1 : i === 2 ? 3 : 2]]))))), ...model.badgeSprites(model.BADGES.map((_, i) => i)).flatMap((b) => spriteTile(b.pixels.map(([x, y, ink]) => [x, y, ink === 'star' ? 2 : 1]))), ...cheers.sparkTiles]],
+  ['uint8_t', 'icon_tiles', [...model.ICONS.flatMap((icon) => spriteTile(model.iconSprite(icon).pixels.map(([x, y]) => [x, y, 1]))), ...model.ARROWS.flatMap((art, i) => spriteTile(art.flatMap((r, y) => [...r].flatMap((c, x): [number, number, number][] => (c === '.' ? [] : [[x, y, c === '#' ? 1 : i === 2 ? 3 : 2]]))))), ...cheers.sparkTiles]],
   ['uint8_t', 'last_picture', [...lastPicture, ...starTile]], // for a loss, then for a win
   ['level_t', 'levels', LEVELS.map((l) => `{${l.shape},${l.theme},${model.BACK_NAMES.indexOf(l.back)},${l.world},${l.number},${l.time}}`)],
   ['cheer_t', 'cheers', cheers.cheers.map((c) => `{${c.map.bank},(const uint8_t *)${c.map.at},${c.tiles.bank},(const uint8_t *)${c.tiles.at},${c.count},{${c.colours}}}`)], ['far_t', 'fire_film', places([cheers.film])], ['uint16_t', 'fire_colours', cheers.colours],
   ['uint8_t', 'cheer_levels', Array.from({ length: cheer.CHEERS }, (_, n) => fill(n === cheer.END ? cheer.bonuses : cheer.levelsOf(n), IN_WORLD, 255)).flat()], ['uint16_t', 'cheer_places', Array.from({ length: cheer.CHEERS }, (_, n) => fill(cheer.placesOf(n).map(([col, row]) => row * 32 + col), IN_WORLD, 0)).flat()],
   ['far_t', 'map_data', places([map.map, map.tiles])], ['uint16_t', 'map_colours', map.colours], ['uint8_t', 'map_corner', map.corner],
+  ['uint8_t', 'banner_in', model.BANNER_IN], ['uint8_t', 'banner_up', model.BANNER_UP],
   ['map_spot_t', 'map_spots', SPOTS.map((s) => `{${s.col * 8},${s.row * 8},${s.row * 32 + s.col},{${s.to}}}`)]];
 
 const defines = { TILE_BLANK: place(0), SPRITE_TILE_COUNT: sprites.length, BLAST_TILE_COUNT: blastTiles.length, MORE_FIRST, MORE_TILE_COUNT: more.length + 1, TILE_BANK: first.number,
   CELLS, NEAR, NEAR_LEFT: model.NEAR_LEFT, SHAPE_COUNT: SHAPES.length, PICTURE_COUNT: PICTURE_NAMES.length, LOOK_PICTURE: BASES.length - 1,
   PIC_FLAG: PIC('flag'), PIC_MINE: PIC('mine'), PIC_CROSS: PIC('cross'), PIC_DOT: PIC('dot'), PIC_BOOM: PIC('boom'), PIC_BLAST: PIC('blast'),
   HIDDEN_COL: model.HIDDEN_AT.col, HIDDEN_WIDTH: hidden.length, HIDDEN_FIRST: place(hidden[0]), WORLD_COL: model.WORLD_AT.col, CLEAR_WIDTH: clear.length, SPRITE_WHITE_POLE: whitePole, SPRITE_CURSOR: cursorFirst, BACK_FIRST: place(backFirst), BACK_TILES: model.BACK_TILES, BACK_COUNT: model.BACK_NAMES.length, RIM_FIRST, ICON_FLAG: place(iconFlag.tile), ICON_FLAG_ATTR: iconFlag.attr,
-  TURN_STEPS, TURN_COLOURS: model.TURN_PALETTES.length * 4, FIRST_PART, SECOND_TILE, ICON_TILE, ICONS: model.ICONS.length, ARROW_TILE, ARROWS: model.ARROW_PLACES.length, ARROW_INK: model.ARROW_INK, BADGE_TILE, OTHER_TILES: 128 - ICON_TILE, LEVELS: LEVELS.length, WORLDS: model.WORLDS, THEMES: THEMES.length, MOST_BADGES: IN_WORLD + 1, IN_WORLD, MAP_FIRST, MARK_FIRST, MAP_TILE_COUNT: map.count,
+  TURN_STEPS, TURN_COLOURS: model.TURN_PALETTES.length * 4, FIRST_PART, SECOND_TILE, ICON_TILE, ICONS: model.ICONS.length, ARROW_TILE, ARROWS: model.ARROW_PLACES.length, ARROW_INK: model.ARROW_INK, OTHER_TILES: 128 - ICON_TILE, LEVELS: LEVELS.length, WORLDS: model.WORLDS, THEMES: THEMES.length, IN_WORLD, MAP_FIRST, MARK_FIRST, MAP_TILE_COUNT: map.count,
   THEME_BANK: themesAt.bank, THEME_TURNS: plans.length * 3 * 6 * 2, FIRE_STEPS: cheer.FIRE_STEPS, FIRE_FRAMES: cheer.FIRE_FRAMES, FIRE_EVERY: cheer.FIRE_EVERY, FIRE_BYTES: cheer.SPARKS_AT_ONCE * 4, TOTAL_ROW: cheer.TOTAL_ROW, TOTAL_COL: cheer.TOTAL_COL,
   COLOUR_ONE: rgb(model.colourOf('n1')), COLOUR_RED: rgb(model.colourOf('n3')), COLOUR_WHITE: rgb(model.colourOf('white')),
   BACK_RED: rgb(model.RED_BACK), BACK_EMBER: rgb(model.EMBER_BACK), COLOUR_MINE: rgb(model.EMBER_MINE), COLOUR_BLAST: rgb(model.EMBER_BLAST), TEXT_TOP: model.TEXT_TOP,
   HEATS: model.HEATS, COLOUR_IDLE: rgb(model.colourOf('idle')), CURSOR_COLOUR: SPRITE_PALETTES[0].indexOf('yellow'), COLOUR_IN: rgb(model.colourOf('in')),
   GLOWS: model.GLOWS, RED_SPRITE, MINE_SPRITE: 2, WHITE_SPRITE: 6, // palettes
   BURST_PICTURES: model.BURST_ROWS.length, BURST_OUT: model.BURST_OUT, SPARKS: model.SPARKS.length, BURST_TILE_COUNT: burst.count, BLOCKS: Math.max(...poses.map((p) => p.blocks.length)),
+  WIN_TOP: RAY_FIRST, WIN_BOTTOM: RAY_FIRST + 1, WIN_MARK: RAY_FIRST + 2, WIN_TITLE: RAY_FIRST + 3, WIN_TILE_COUNT: winTiles.length, SOLVED_AT: model.SOLVED_AT, SOLVED_WIDE: model.SOLVED_WIDE, RED_PLACE: model.RED_PLACE,
+  BANNER_ROWS: model.BANNER_ROWS, BANNER_TALL: model.BANNER_TALL, BANNER_Y: model.BANNER_Y, BANNER_FRAMES: model.BANNER_FRAMES, BANNER_STEPS: model.BANNER_IN.length,
   BACK_BANK: backBank.number, BACK_RAYS: model.BACK_NAMES.length, RAY_FIRST, RAY_TILE_COUNT: rayArt.length + lostTiles.length, RAYS_IN_ALL, RIM_ROOM, RIM_MORE_FIRST,
   CODE_BANK, ...titles.defines, FLOOR_STEPS: title.FLOOR_STEPS, FLOOR_FRAMES: title.FLOOR_FRAMES, RAY_STEPS: title.RAY_STEPS, RAY_FRAMES: title.RAY_FRAMES, TONE_STEPS: title.TONE_STEPS, TONE_FRAMES: title.TONE_FRAMES,
   PRESS_ON: title.PRESS_ON, PRESS_OFF: title.PRESS_OFF, COLOUR_SHADOW: rgb(title.SHADOW),
@@ -436,6 +450,7 @@ ${Object.entries(defines).map(([k, v]) => `#define ${k} ${v}`).join('\n')}
 #define more_tiles ((const uint8_t *)${moreTilesAt})
 #define burst_tiles ((const uint8_t *)${burst.at})      /* in BACK_BANK, and so are the next one and the backdrops */
 #define ray_tiles ((const uint8_t *)${rayTilesAt})
+#define win_tiles ((const uint8_t *)${winTilesAt})
 #define small_tiles ((const uint8_t *)${smallTilesAt})         /* those of HIDDEN, and then of WORLD */
 #define themes ((const theme_t *)${themesAt.at})         /* in THEME_BANK, and so is the next one */
 #define turn_shades ((const uint16_t *)${turnColoursAt.at})
@@ -467,7 +482,7 @@ typedef struct { char name[8]; uint8_t mines, holes, back, backs; const uint8_t 
 typedef struct { uint8_t bank; const uint8_t *at; } far_t;     /* something in another bank */
 /* The colours of a world. covered and open have the top, left and right of each face. sprite_palette has a palette for each picture,
  * and fits_background says for each kind of cell which pictures can go in the background. */
-typedef struct { uint16_t covered[18], open[18], sprites[32], back, text, red, star; uint8_t sprite_palette[${PICTURE_NAMES.length}], fits_background[${4 * PICTURE_NAMES.length}]; } theme_t;
+typedef struct { uint16_t covered[18], open[18], sprites[32], back, text, red, star, shade; uint8_t sprite_palette[${PICTURE_NAMES.length}], fits_background[${4 * PICTURE_NAMES.length}]; } theme_t;
 typedef struct { uint8_t shape, theme, back, world, number, time; } level_t;     /* number is 0 for a bonus level. time is 0 if the clock counts up */
 typedef struct { uint8_t map_bank; const uint8_t *map; uint8_t tile_bank; const uint8_t *tiles; uint8_t tile_count; uint16_t colours[32]; } cheer_t;
 typedef struct { uint8_t x, y; uint16_t at; uint8_t to[4]; } map_spot_t;       /* at is its place in the tile map. to is for up, down, left and right */

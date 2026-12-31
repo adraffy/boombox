@@ -12,7 +12,6 @@ uint8_t level;                    /* its place in levels, or FREE for a shape pi
 uint8_t limit;                    /* how many seconds a bonus level has, or 0 */
 uint16_t best[LEVELS];            /* the best time of each level, or the most seconds left. NOT_SOLVED if there is none */
 uint8_t new_best;                 /* after a win, whether it was the best */
-uint8_t badges[MOST_BADGES], badge_count;     /* after a win, what is at the top: see BADGES in model.ts */
 char label[6];                    /* the level's name, such as 1-1 */
 uint8_t safe_total;               /* how many cells there are to open */
 static uint8_t first_time;        /* after a win, whether the level had not been solved before */
@@ -132,7 +131,7 @@ void deal(void) BANKED {
     memset(mine, 0, CELLS);
     memset(count, 0, CELLS);
     state = STATE_READY;
-    flags = near_only = new_best = badge_count = 0;
+    flags = near_only = new_best = 0;
     blown = NONE;
     seconds = limit;
     safe_left = cells - mines;
@@ -145,7 +144,6 @@ void deal(void) BANKED {
 
 static void win(void) {
     uint8_t i;
-    const level_t *it = levels;
     state = STATE_WON;
     flags = mines;
     for (i = 0; i < cells; i++) if (mine[i]) mark[i] = FLAGGED;
@@ -154,8 +152,6 @@ static void win(void) {
     first_time = best[level] == NOT_SOLVED;
     new_best = first_time || (limit ? seconds > best[level] : seconds < best[level]);
     if (new_best) best[level] = seconds;
-    for (i = 0; i < LEVELS; i++, it++)
-        if (it->world == levels[level].world) badges[badge_count++] = (it->number ? 0 : 2) + (best[i] != NOT_SOLVED);
 }
 
 void open_cell(void) BANKED {
