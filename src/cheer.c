@@ -10,7 +10,7 @@
 uint8_t cheer;                          /* the world, from 1, or WORLDS + 1 for the end, or 0 when this is not on show */
 uint8_t cheer_step;                     /* of the fireworks */
 
-#define ROWS_18 (18 * 32)
+#define MOST_TILES 100                  /* that can be sent in one go */
 #define FIRST_MARK 1                    /* the tiles for the digits, then a dash, and a star that is dull or gold */
 enum { DASH = FIRST_MARK + 10, STAR };
 
@@ -27,11 +27,12 @@ static uint8_t *put_digits(uint8_t *to, uint16_t n, uint8_t digits) {
 }
 
 static void write_times(uint8_t n) {
-    const uint8_t *id = cheer_levels + (uint8_t)(n << 2), *column = cheer_columns + (uint8_t)(n << 2);
+    const uint8_t *id = cheer_levels + n * IN_WORLD;
+    const uint16_t *place = cheer_places + n * IN_WORLD;
     uint8_t i, *to;
     uint16_t total = 0;
-    for (i = 4; i && *id != NONE; i--, id++, column++) {
-        to = MAP_TILES + TIME_ROW * 32 + *column;
+    for (i = IN_WORLD; i && *id != NONE; i--, id++, place++) {
+        to = MAP_TILES + *place;
         if (n == WORLDS) *to = STAR + (best[*id] != NOT_SOLVED);
         else if (best[*id] == NOT_SOLVED) memset(to, DASH, 3);
         else put_digits(to, best[*id], 3);
@@ -39,6 +40,18 @@ static void write_times(uint8_t n) {
     for (i = 0; i < LEVELS; i++)
         if (levels[i].number && (n == WORLDS || levels[i].world == n) && best[i] != NOT_SOLVED) total += best[i];
     put_digits(MAP_TILES + TOTAL_ROW * 32 + TOTAL_COL, total, 1);
+}
+
+/* Sends tiles from any bank, in as many goes as it takes. tile is the number of the first one, for a background. */
+void send_all(uint8_t rom_bank, uint8_t bank, uint8_t tile, const uint8_t *from, uint8_t count) {
+    uint8_t n;
+    for (; count; count -= n, tile += n, from += (uint16_t)n << 4) {
+        n = tile < 128 ? 128 - tile : MOST_TILES;
+        if (n > MOST_TILES) n = MOST_TILES;
+        if (n > count) n = count;
+        vsync();
+        far_send(rom_bank, bank, (uint8_t *)((tile < 128 ? 0x9000 : 0x8000) + ((uint16_t)tile << 4)), from, n);
+    }
 }
 
 /* Stays until START is pressed, and leaves the screen dark, without the game's tiles. */
@@ -52,8 +65,7 @@ void show_cheer(uint8_t n) BANKED {
     LCDC_REG &= ~LCDCF_OBJON;
     set_bkg_palette(0, 8, dark);
     memset((uint8_t *)shadow_OAM, 0, MAX_SPRITES * 4);
-    vsync();
-    far_send(it->tile_bank, 0, (uint8_t *)0x9000, it->tiles, it->tile_count);
+    send_all(it->tile_bank, 0, 0, it->tiles, it->tile_count);
     far_copy(it->map_bank, MAP_TILES, it->map, ROWS_18);
     write_times(n);
     vsync();

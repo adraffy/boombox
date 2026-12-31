@@ -15,12 +15,17 @@ static uint8_t *put_tiles(uint8_t *to, const uint8_t *tiles, uint8_t n) {
     return to;
 }
 
-static uint8_t *put_text(uint8_t *to, const char *s) {
+uint8_t *put_text(uint8_t *to, const char *s) {
     for (; *s; s++) to = put(to, font_index[(uint8_t)(*s - ' ')]);
     return to;
 }
 
-static uint8_t *put_number(uint8_t *to, uint16_t n, uint8_t digits) {       /* with zeros in front, if it takes them */
+uint8_t *put_name(uint8_t *to, const char *s) {
+    for (; *s && *s != ' '; s++) to = put(to, font_index[(uint8_t)(*s - ' ')]);
+    return to;
+}
+
+uint8_t *put_number(uint8_t *to, uint16_t n, uint8_t digits) {
     char s[6];
     uint8_t i = 5;
     s[5] = 0;
@@ -37,8 +42,7 @@ void bottom_text(uint8_t x, const char *s) {
 }
 
 void bottom_name(uint8_t x, const char *s) {
-    uint8_t *to = BOTTOM_LINE + x;
-    for (; *s && *s != ' '; s++) to = put(to, font_index[(uint8_t)(*s - ' ')]);
+    put_name(BOTTOM_LINE + x, s);
 }
 
 void draw_bottom(void) BANKED {
@@ -49,7 +53,8 @@ void draw_bottom(void) BANKED {
     }
     if (state == STATE_READY) {
         bottom_name(1, shapes[shape].name);
-        bottom_text(14, "START");
+        if (level == FREE) bottom_text(14, "START");
+        else bottom_text(15, "MAP>");
         return;
     }
     if (state == STATE_PLAY) {

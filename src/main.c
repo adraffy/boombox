@@ -3,12 +3,12 @@
  * D-pad moves, and walking off the edge turns the shape to follow.
  * A opens a cell. On an open number with enough flags, it opens the rest round it.
  * B, tapped, puts up or takes down a flag. B, held, with the D-pad turns the shape.
- * SELECT hides the numbers that are not next to the cursor.
+ * SELECT hides the numbers that are not next to the cursor. Once a game is over it goes to the map.
  * Once a game is over the D-pad turns the shape without B.
- * START deals again after a loss, and goes to the next level after a win or before one begins. With B held, to the last one.
- * A bonus level counts down, and you get one go at it.
+ * START deals again after a loss, and goes to the next level after a win. Before a level begins it goes to the map, and with SELECT
+ * it does so at any time. A bonus level counts down, and you get one go at it.
  * The game starts on the title screen, in title.c. SELECT and START there open a menu for testing, in debug.c.
- * The rules are in rules.c, and the screen after a world in cheer.c.
+ * The rules are in rules.c, the map in map.c, and the screen after a world in cheer.c.
  *
  * Every shape but the plain cube can stand in several ways, or poses. A slot is a place in a pose, and
  * view[slot] is the cell there. Turning changes the pose and the view. The tables come from scripts/model.ts.
@@ -98,7 +98,8 @@ static uint8_t back;                      /* its number in backdrops */
 static backdrop_t backdrop;               /* and what is there */
 static uint8_t back_shown = NONE;         /* the level's one whose tiles are in video memory */
 static uint8_t rays_ready;                /* whether the tiles of the rays are there too */
-static uint8_t top_on[2];                 /* what rows 0 and 1 of each screen have: the background, plus 128 after a win, or NONE */
+static uint8_t top_on[2];                 /* what rows 0 and 1 of each screen have: the background, plus TOP_WON or TOP_READY, or NONE */
+enum { TOP_READY = 64, TOP_WON = 128 };
 static uint8_t back_gap;                  /* its tile where the second digit of the mines left goes */
 
 static void set_back(uint8_t number) {
@@ -112,28 +113,39 @@ void fill_back(uint8_t *attrs) {
     memcpy(attrs, backdrop.colours, MAP_SIZE);
 }
 
-/* The background, the flag, and the level's name. After a win there is room for the badges in place of the name. */
+/* The background, the flag, and the level's name, with WORLD above it until you start. After a win there is room for the badges in
+ * place of the name. */
 static void fill_top(void) {
-    uint8_t old = CURRENT_BANK, attrs[40], tiles[20], i, x;
-    const char *s = *label && state == STATE_WON ? "      " : label;
+    uint8_t old = CURRENT_BANK, attrs[40], tiles[40], i, x;
+    const char *s = label;
     SWITCH_ROM(BACK_BANK);
     back_gap = backdrop.top[32 + 3];
-    memcpy(tiles, backdrop.top + 32, 20);
+    memcpy(tiles, backdrop.top, 20);
+    memcpy(tiles + 20, backdrop.top + 32, 20);
     memcpy(attrs, backdrop.top_colours, 20);
     memcpy(attrs + 20, backdrop.top_colours + 32, 20);
-    tiles[1] = ICON_FLAG;
+    tiles[20 + 1] = ICON_FLAG;
     attrs[20 + 1] = ICON_FLAG_ATTR;
     attrs[20 + 2] = attrs[20 + 16] = attrs[20 + 17] = attrs[20 + 18] = 0;
     if (mines - flags > 9) attrs[20 + 3] = 0;           /* the flags cannot change after a loss, and only the rays have colours */
-    for (x = s[4] ? 7 : 8, i = 0; s[i]; i++, x++) {
-        tiles[x] = font_index[(uint8_t)(s[i] - ' ')];
-        attrs[20 + x] = 0;
+    x = s[4] ? 20 + 7 : 20 + 8;
+    if (*s && state == STATE_WON) {
+        s = "        ";
+        x = 20 + 6;
+    } else if (*s && state == STATE_READY && !limit) {
+        for (i = 0; i < 5; i++) {
+            tiles[7 + i] = font_index[(uint8_t)("WORLD"[i] - ' ')];
+            attrs[7 + i] = 0;
+        }
+    }
+    for (; *s; s++, x++) {
+        tiles[x] = font_index[(uint8_t)(*s - ' ')];
+        attrs[x] = 0;
     }
     VBK_REG = VBK_ATTRIBUTES;
     set_tiles(0, 0, 20, 2, screen, attrs);
     VBK_REG = VBK_TILES;
-    set_tiles(0, 0, 20, 1, screen, backdrop.top);
-    set_tiles(0, 1, 20, 1, screen, tiles);
+    set_tiles(0, 0, 20, 2, screen, tiles);
     SWITCH_ROM(old);
 }
 
@@ -147,7 +159,7 @@ static void draw_seconds(void) {
 
 /* The mines left and the clock. */
 void draw_top(void) {
-    uint8_t left = mines - flags, tens = left / 10, which = screen == (uint8_t *)0x9C00, top = state == STATE_WON ? back | 128 : back;
+    uint8_t left = mines - flags, tens = left / 10, which = screen == (uint8_t *)0x9C00, top = state == STATE_WON ? back | TOP_WON : state == STATE_READY ? back | TOP_READY : back;
     if (top_on[which] != top) {
         fill_top();
         top_on[which] = top;
@@ -652,7 +664,7 @@ static void move(uint8_t direction) {
 }
 
 /* The direction to act on now: up 0, down 1, left 2, right 3. Held directions repeat. */
-static uint8_t direction_now(void) {
+uint8_t direction_now(void) {
     uint8_t dirs = pressed & DIRECTIONS;
     if (dirs) {
         held_for = 0;
@@ -678,22 +690,26 @@ static void load_tiles(void) {
     vmemset((uint8_t *)0x9800, TILE_BLANK, 2048);
 }
 
-/* Shows the title, then the first level or the debug menu. */
+/* Shows the title, then the map or the debug menu, and then a level. */
 static void start(void) {
-    if (debug) forget_times();              /* they may be from games that were too easy */
-    use_theme(0);
-    picture_for = STATE_WON;
-    SWITCH_ROM(CODE_BANK);
-    debug = menu = show_title() != 0;
-    if (!debug) level = 0;
-    load_tiles();
+    uint8_t was = debug;
+    if (was) forget_times();                /* they may be from games that were too easy */
+    do {
+        use_theme(0);
+        picture_for = STATE_WON;
+        SWITCH_ROM(CODE_BANK);
+        debug = menu = show_title() != 0;
+        if (was && !menu) level = 0;        /* what you picked in the menu stays only there */
+        was = 0;
+        load_tiles();
+    } while (!menu && !show_map(level));
     new_game();
     show();
 }
 
 void main(void) {
     static const uint8_t turn_for[] = { TIP_UP, TIP_DOWN, SPIN_LEFT, SPIN_RIGHT };
-    uint8_t direction, changed, fresh, gone, world;
+    uint8_t direction, changed, fresh, gone, world, from;       /* from: the level to go to the map from, or NONE */
 
     cpu_fast();
     DISPLAY_OFF;
@@ -705,7 +721,6 @@ void main(void) {
     VBK_REG = 0;
     SWITCH_ROM(CODE_BANK);
     start_debug();
-    level = 0;
     debug = 1;                              /* so that start clears the times */
     start();
 
@@ -715,6 +730,7 @@ void main(void) {
         read_keys();
         busy = 1;
         changed = 0;
+        from = NONE;
 
         if (state == STATE_PLAY && (uint16_t)(sys_time - second_started) >= 60) {
             second_started += 60;
@@ -761,8 +777,12 @@ void main(void) {
             changed = 1;
         }
         if (fresh & J_SELECT) {
-            near_only = !near_only;
-            changed = 1;
+            if (state >= STATE_WON && level != FREE) {
+                from = level;
+            } else {
+                near_only = !near_only;
+                changed = 1;
+            }
         }
         if (state <= STATE_PLAY) {
             if (fresh & J_A) {
@@ -775,27 +795,43 @@ void main(void) {
                 changed = 1;
             }
         }
-        if ((fresh & J_START) && debug && (keys & J_SELECT)) {
-            menu = changed = 1;
-            new_game();
-        } else if ((fresh & J_START) && state != STATE_PLAY) {
-            if (state == STATE_READY && (keys & J_B)) {
-                last_level();
-                turned = 1;                 /* so that letting go of B does not put up a flag */
-            } else if (state != STATE_LOST || limit) {
-                world = next_level();
-                if (world) {
-                    show_cheer(world - 1);
-                    if (world == WORLDS) {
-                        show_cheer(WORLDS);
-                        start();
-                        continue;
+        if (fresh & J_START) {
+            if (debug && (keys & J_SELECT)) {
+                menu = changed = 1;
+                from = NONE;
+                new_game();
+            } else if (level != FREE && (state == STATE_READY || (keys & J_SELECT))) {
+                from = level;
+            } else if (state != STATE_PLAY) {
+                if (state == STATE_WON || limit) {
+                    from = level;
+                    world = next_level();
+                    if (!world) {
+                        from = NONE;
+                    } else if (world != NONE) {
+                        show_cheer(world - 1);
+                        if (world == WORLDS) {
+                            show_cheer(WORLDS);
+                            start();
+                            continue;
+                        }
+                        load_tiles();
                     }
-                    load_tiles();
+                }
+                if (from == NONE) {
+                    new_game();
+                    changed = 1;
                 }
             }
-            new_game();
-            changed = 1;
+        }
+        if (from != NONE) {
+            if (show_map(from)) {
+                new_game();
+                show();
+            } else {
+                start();
+            }
+            continue;
         }
         if (changed) show();
         else if (state == STATE_LOST) next_glow();

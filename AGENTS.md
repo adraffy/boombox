@@ -31,6 +31,7 @@ GitHub builds and tests every push (`.github/workflows/build.yml`). Pushing a ta
 ```
 scripts/model.ts      shapes, levels, colours, pictures, which cells touch, turns, and what the screen should look like
 scripts/cheer.ts      the screens after a world and at the end, with their fireworks
+scripts/map.ts        the map
 scripts/title.ts      the title screen: its letters, rays, floor and colours, and the games the computer plays on it
 scripts/convert.ts    turns model.ts into build/art.c, build/art1.c, build/art.h and build/banks.bin
 scripts/titledata.ts  the same for title.ts
@@ -42,13 +43,14 @@ src/main.c            the controls and drawing a still shape
 src/rules.c           the rules, best times, and which level is next
 src/words.c           the line of text at the bottom
 src/cheer.c           shows the screens after a world and at the end
+src/map.c             shows the map
 src/turn.c            the turn animation, with turn_asm.s
 src/draw_asm.s        fills in the tile map
 src/burst.c           the shape coming apart when you hit a mine, with burst_asm.s
 src/text_asm.s        gives the text its own colour after a loss
 src/title.c           shows the title, with title_asm.s
 src/debug.c           the debug menu
-src/far.c             copies things from other banks for the files in the second bank: rules, words, cheer, title and debug
+src/far.c             copies things from other banks for the files in the second bank: rules, words, cheer, map, title and debug
 src/sound.c           sound effects
 tools/player/         the emulator, and a page to play in a browser. Not ours: see the licenses there
 ```
@@ -60,6 +62,8 @@ tools/player/         the emulator, and a page to play in a browser. Not ours: s
 - Turning shows three ready-made pictures. Turning back plays them the other way round.
 - Backgrounds are in `BACKDROPS`: up to four tiles and a rule for where they go. They use the colours of the top of the shape, so they change when it turns.
 - `LEVELS` puts the shapes in worlds, each with a theme (its colours) and a background. A level with number 0 is a bonus: it has a `time` to count down from, and you get one go at it. `convert.ts` makes a `theme_t` for each theme, and the game copies the one it needs to `theme`.
+- The map has a row for each world. Every level can be played from the start. It borrows the video memory of the turning pictures, so the game's tiles stay, and it is drawn on the hidden screen like a level. `SPOTS` in `map.ts` says where each level is and where the D-pad goes from there.
+- `WORLD` is above the level's name only until the first press. The user thought it could be noisy during a game.
 - Best times (`best`) are only in memory, so they go when the console is turned off. Leaving the debug menu clears them too.
 - After a win every cell looks covered again, so the colours come back, and the mines are stars. The squares and star at the top (`badges`) are the levels of the world. A new best time makes the text gold.
 - When the last unsolved level of a world is solved, `show_cheer` shows its times. It uses all of video memory, so `load_tiles` puts the game's back. The fireworks are a film of sprites that `cheer.ts` makes.
@@ -67,7 +71,7 @@ tools/player/         the emulator, and a page to play in a browser. Not ours: s
 - After a loss the colours are those of embers, which slowly dim and brighten, and there are rays in place of the level's background. `tinted()` in `model.ts` and `tint()` in `main.c` have to do the same sums. The lines of text go from yellow to red with them. The 1s are drawn with the same colour as the text, so `change_text` (`text_asm.s`) swaps it between the text and the shape as the screen is drawn. The same goes for the gold text after a new best time.
 - The title is a film. `title.ts` plays the computer's games when you build, and `title.c` only shows the scenes. The rays and the floor move by changing what is on their tiles. All of it behind the cube has the same three colours, and an interrupt swaps two of them part way down the screen.
 - The debug menu: hold SELECT and press START on the title. It is one line at the bottom, with the level it makes above it. Its arrows are sprites, since there is no room for more letters. Up and down pick a setting (LEVEL, SHAPE, BG, COLOUR or MINES), left and right change it, and A or START plays. Changing the shape, background or colours makes it no level at all: it has no name or best time, and START deals it again. MINES can be NORMAL, ALL or ONE, for a quick loss or win. SELECT picks everything but the mines at random, and B goes back to the title. SELECT and START together come back to the menu. Backgrounds that need too many tiles round a shape are left out.
-- To add a level, add a line to `LEVELS`. For a new shape, add one to `SHAPES`, before `MINI`, which is also the title's cube. Shapes have to fit in 4x4x4 blocks and have at most 96 cells, and one that is an odd number of blocks wide needs `odd`. No count can reach 10, because there is no picture for it.
+- To add a level, add its shape's name to a world in `WORLD_LIST`. The map and the screen after a world have room for six in each. For a new shape, add one to `SHAPES`, before `MINI`, which is also the title's cube. Shapes have to fit in 4x4x4 blocks and have at most 96 cells, and one that is an odd number of blocks wide needs `odd`. No count can reach 10, because there is no picture for it. A new pattern of holes takes a few bytes. Check that it does not cut cells off from the rest, since those need a guess.
 
 ## Limits to watch
 

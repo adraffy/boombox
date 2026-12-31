@@ -6,10 +6,12 @@ import type { Room } from './titledata.ts';
 import { D, FONT, H, LEVELS, THEMES, W, WORLDS } from './model.ts';
 
 export const CHEERS = WORLDS + 1, END = WORLDS; // the last one is the end
-export const TIME_ROW = 12, TOTAL_ROW = 14, TOTAL_COL = 11; // where the game writes the times and what they come to, or stars for the bonus levels
+export const TOTAL_ROW = 15, TOTAL_COL = 11; // where the game writes what the times come to
+const ACROSS = 3; // shapes in a row
 const LETTERS: Record<string, string> = { ...FONT, '!': '..#.. ..#.. ..#.. ..#.. ..#.. ..... ..#..' };
 export const levelsOf = (n: number) => LEVELS.flatMap((l, i) => (l.number && (n === END || l.world === n) ? [i] : [])), bonuses = LEVELS.flatMap((l, i) => (l.number ? [] : [i]));
-export const columnsOf = (n: number) => (n === END ? bonuses : levelsOf(n)).map((_, i, all) => (n === END ? 10 - all.length + i * 2 : 1 + (4 - all.length) * 3 + i * 5));
+// Where the game writes the time of each level, under its shape. At the end these are stars for the bonus levels.
+export const placesOf = (n: number): [col: number, row: number][] => (n === END ? bonuses : levelsOf(n)).map((_, i, all) => (n === END ? [10 - all.length + i * 2, 12] : [2 + (i % ACROSS) * 6, 7 + Math.floor(i / ACROSS) * 6]));
 const themeOf = (n: number) => (n === END ? LEVELS.at(-1)! : LEVELS[levelsOf(n)[0]]).theme;
 
 /* ---- What stays ----
@@ -17,30 +19,30 @@ const themeOf = (n: number) => (n === END ? LEVELS.at(-1)! : LEVELS[levelsOf(n)[
 const DIM = ['dim', 'mid', 'n1'], BOLD = ['star', 'white', 'n8'];
 interface Still { bg: string[][]; palettes: string[][] }
 const STILLS: Still[] = [];
+// Draws a level's shape with one pixel for every k of it, all in the colour of its side.
+export function small(bg: string[][], level: number, cx: number, cy: number, k: number) {
+  const { shape, theme } = LEVELS[level], pose = model.shapeOf(shape).poses[0], { mark } = model.play(3, 0, shape);
+  for (let y = k >> 1; y < H; y += k) for (let x = k >> 1; x < W; x += k) { const cell = pose.map[y][x]; if (cell) bg[Math.round(cy + (y - 80) / k)][Math.round(cx + (x - 80) / k)] = mark[cell.slot] === model.HOLE ? D : `${theme}${'tlr'[pose.faces[cell.slot].side]}`; }
+}
 export function stillOf(n: number): Still {
   return (STILLS[n] ??= (() => {
     const bg = Array.from({ length: H }, () => Array<string>(W).fill(D)), used = new Set<number>(), { tiles, at } = model.BACKDROPS.stars;
     const write = (s: string, x: number, row: number, ink: string) => [...s].forEach((ch, k) => LETTERS[ch]?.split(' ').forEach((r, v) => [...r].forEach((c, u) => { if (c === '#') bg[row * 8 + v][x + k * 8 + u + 1] = ink; })));
-    // One pixel for every k of a shape, all in the colour of its side.
-    const small = (level: number, cx: number, cy: number, k: number) => {
-      const { shape, theme } = LEVELS[level], pose = model.shapeOf(shape).poses[0], { mark } = model.play(3, 0, shape);
-      used.add(theme);
-      for (let y = k >> 1; y < H; y += k) for (let x = k >> 1; x < W; x += k) { const cell = pose.map[y][x]; if (cell) bg[Math.round(cy + (y - 80) / k)][Math.round(cx + (x - 80) / k)] = mark[cell.slot] === model.HOLE ? D : `${theme}${'tlr'[pose.faces[cell.slot].side]}`; }
-    };
+    const put = (level: number, cx: number, cy: number, k: number) => { used.add(LEVELS[level].theme); small(bg, level, cx, cy, k); };
     if (n === END) {
       write('THE END', 52, 3, 'star');
-      for (let w = 0; w < WORLDS; w++) small(levelsOf(w).at(-1)!, 16 + w * 32, 72, 5);
+      for (let w = 0; w < WORLDS; w++) put(levelsOf(w).at(-1)!, 16 + w * 32, 72, 5);
       write('TITLE>', 104, 17, 'n1');
     } else {
-      const columns = columnsOf(n), middle = (columns[0] + columns.at(-1)!) * 4 + 12, isLast = !LEVELS.some((l) => !l.number && l.world === n);
-      write(`WORLD ${n + 1}`, middle - 28, 2, 'white');
-      write('CLEAR!', middle - 24, 4, 'star');
-      levelsOf(n).forEach((level, i) => small(level, columns[i] * 8 + 12, 72, 4));
+      const places = placesOf(n), isLast = !LEVELS.some((l) => !l.number && l.world === n);
+      write(`WORLD ${n + 1}`, 20, 1, 'white');
+      write('CLEAR!', 84, 1, 'star');
+      levelsOf(n).forEach((level, i) => put(level, places[i][0] * 8 + 12, places[i][1] * 8 - 18, 4));
       write(isLast ? 'NEXT>' : 'BONUS>', isLast ? 112 : 104, 17, 'n1');
     }
     write('TOTAL', 40, TOTAL_ROW, 'n1');
     // Stars, in the squares that are empty and will stay so.
-    const isFree = (tx: number, ty: number) => bg.slice(ty * 8, ty * 8 + 8).every((r) => r.slice(tx * 8, tx * 8 + 8).every((c) => c === D)) && ty !== TIME_ROW && ty !== TOTAL_ROW;
+    const isFree = (tx: number, ty: number) => bg.slice(ty * 8, ty * 8 + 8).every((r) => r.slice(tx * 8, tx * 8 + 8).every((c) => c === D)) && ty !== TOTAL_ROW && !placesOf(n).some(([col, row]) => ty === row && tx >= col && tx < col + 3);
     for (let ty = 0; ty < H / 8; ty++) for (let tx = 0; tx < W / 8; tx++) { const t = at(tx, ty); if (t && isFree(tx, ty)) tiles[t - 1].split(' ').forEach((r, v) => [...r].forEach((c, u) => { if (c !== '.') bg[ty * 8 + v][tx * 8 + u] = DIM['o+#'.indexOf(c)]; })); }
     return { bg, palettes: [[D, ...DIM], [D, ...BOLD], ...[...used].map((t) => [D, `${t}t`, `${t}l`, `${t}r`])] };
   })());
@@ -57,9 +59,9 @@ function inkOf(name: string, n: number): Colour {
 export const MARKS: Record<string, string> = { ...Object.fromEntries([...'0123456789-'].map((c) => [c, FONT[c]])), dull: model.BADGES[2][1], gold: model.BADGES[2][1] }; // in this order in the game
 const markInk = (mark: string) => (mark === 'dull' ? 'n8' : mark === 'gold' ? 'star' : 'white'), left = (mark: string) => (mark.length > 1 ? 0 : 1);
 function marksOf(n: number, times: (number | null)[]) {
-  const out: [mark: string, col: number, row: number][] = [], columns = columnsOf(n), known = levelsOf(n).map((i) => times[i]);
-  if (n === END) bonuses.forEach((i, k) => out.push([times[i] === null ? 'dull' : 'gold', columns[k], TIME_ROW]));
-  else known.forEach((t, k) => [...(t === null ? '---' : String(t).padStart(3, '0'))].forEach((c, u) => out.push([c, columns[k] + u, TIME_ROW])));
+  const out: [mark: string, col: number, row: number][] = [], places = placesOf(n), known = levelsOf(n).map((i) => times[i]);
+  if (n === END) bonuses.forEach((i, k) => out.push([times[i] === null ? 'dull' : 'gold', ...places[k]]));
+  else known.forEach((t, k) => [...(t === null ? '---' : String(t).padStart(3, '0'))].forEach((c, u) => out.push([c, places[k][0] + u, places[k][1]])));
   [...String(known.reduce((a: number, t) => a + (t ?? 0), 0))].forEach((c, u) => out.push([c, TOTAL_COL + u, TOTAL_ROW]));
   return out;
 }
@@ -96,7 +98,7 @@ export function drawCheer(n: number, step: number, times: (number | null)[]): Co
 
 /* ---- Data ---- */
 interface Tools { store(data: number[], align?: number): { bank: number; at: number }; bytes(rows: number[][]): number[]; rgb(c: Colour): number; firstSpark: number }
-const ROOM = 110; // tiles that can be sent in one go
+const ROOM = 200;
 export function cheerData({ store, bytes, rgb, firstSpark }: Tools) {
   const cheers = Array.from({ length: CHEERS }, (_, n) => {
     const { bg, palettes } = stillOf(n), tiles: number[][] = [Array(64).fill(0)], known = new Map([[tiles[0].join(''), 0]]);
@@ -109,7 +111,7 @@ export function cheerData({ store, bytes, rgb, firstSpark }: Tools) {
       if (palette < 0) throw new Error(`square ${tx},${ty} after world ${n + 1} has too many colours: ${[...new Set(names)]}`);
       const art = names.map((c) => palettes[palette].indexOf(c)), key = art.join('');
       if (!known.has(key)) known.set(key, tiles.push(art) - 1);
-      return { tile: known.get(key)!, attr: ty === TIME_ROW || ty === TOTAL_ROW && tx >= TOTAL_COL ? 1 : palette };
+      return { tile: known.get(key)!, attr: (ty === TOTAL_ROW && tx >= TOTAL_COL) || placesOf(n).some(([col, row]) => ty === row && tx >= col && tx < col + 3) ? 1 : palette };
     });
     if (tiles.length > ROOM) throw new Error('too many tiles after a world');
     const art = tiles.flatMap((t) => bytes(Array.from({ length: 8 }, (_, y) => t.slice(y * 8, y * 8 + 8)))), colours = Array.from({ length: 32 }, (_, i) => rgb(inkOf(palettes[i >> 2]?.[i & 3] ?? D, n)));

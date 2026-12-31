@@ -64,6 +64,7 @@ void make_sprite_colours(void);
 /* Copies blocks of 16 bytes to video memory. It has to start as soon as vsync returns, and there is time for about 110. */
 void send(uint8_t bank, uint8_t *to, const uint8_t *from, uint8_t blocks);
 void read_keys(void);
+uint8_t direction_now(void);        /* up 0, down 1, left 2, right 3, or NONE. It repeats while one is held */
 void release_sprites(void);         /* lets the new sprites appear, and returns just as they do */
 
 /* Shows the shape part way through a turn, three times. pose, view and facing have to be as before the turn for a
@@ -86,13 +87,18 @@ void open_cell(void) BANKED;
 void toggle_flag(void) BANKED;
 void time_up(void) BANKED;
 void forget_times(void) BANKED;
-void last_level(void) BANKED;
 uint8_t next_level(void) BANKED;
 
-void show_cheer(uint8_t n) BANKED;                  /* cheer.c */
-void draw_bottom(void) BANKED;                      /* words.c. The next two can only be called from CODE_BANK */
+uint8_t show_map(uint8_t from) BANKED;              /* map.c */
+void show_cheer(uint8_t n) BANKED;                  /* cheer.c. The next one can only be called from CODE_BANK */
+void send_all(uint8_t rom_bank, uint8_t bank, uint8_t tile, const uint8_t *from, uint8_t count);
+#define ROWS_18 (18 * 32)                           /* a whole screen of a tile map */
+void draw_bottom(void) BANKED;                      /* words.c. The next five can only be called from CODE_BANK */
 void bottom_text(uint8_t x, const char *s);
 void bottom_name(uint8_t x, const char *s);         /* up to a space */
+uint8_t *put_text(uint8_t *to, const char *s);      /* to is in MAP_TILES. These return the place after it */
+uint8_t *put_name(uint8_t *to, const char *s);
+uint8_t *put_number(uint8_t *to, uint16_t n, uint8_t digits);       /* with zeros in front, if it takes them */
 
 /* Swap in CODE_BANK before calling these. show_title says whether SELECT was down when START was pressed. The rest are in debug.c. */
 uint8_t show_title(void);

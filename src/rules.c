@@ -220,14 +220,10 @@ void forget_times(void) BANKED {
     for (i = 0; i < LEVELS; i++) best[i] = NOT_SOLVED;
 }
 
-void last_level(void) BANKED {
-    if (level != FREE) level = (level ? level : LEVELS) - 1;
-}
-
 /* Goes to the next level. Returns the number of the world, from 1, if this was the last level of it to solve, or the last one and
- * the others are solved too. Then the bonus level is next. */
+ * the others are solved too. Then the bonus level is next. If not, it returns NONE if the next level is in another world, or 0. */
 uint8_t next_level(void) BANKED {
-    uint8_t i, world = levels[level].world, end = 0;
+    uint8_t i, old = levels[level].world, world = old, end = 0;
     if (level == FREE) return 0;
     if (state == STATE_WON && !limit) {
         for (i = 0; i < LEVELS; i++) {
@@ -241,5 +237,6 @@ uint8_t next_level(void) BANKED {
         world = NONE;
     }
     if (++level == LEVELS) level = 0;
-    return world + 1;                       /* NONE + 1 is 0 */
+    if (world != NONE) return world + 1;
+    return levels[level].world == old ? 0 : NONE;
 }

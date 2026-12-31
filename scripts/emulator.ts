@@ -100,17 +100,20 @@ export async function finish() {
     try { const note = await run(); console.log(`ok    ${name}${note ? `: ${note}` : ''}`); process.exit(0); }
     catch (err) { console.log(`FAIL  ${name}: ${(err as Error).message}`); process.exit(1); }
   }
-  const results: string[] = [], started = Date.now();
+  const results: string[] = [], took: number[] = [], started = Date.now();
   let next = 0, failed = 0;
   const worker = async () => {
     while (next < tests.length) {
-      const i = next++;
+      const i = next++, began = Date.now();
       results[i] = await new Promise<string>((done) => execFile(process.execPath, [process.argv[1]],
         { env: { ...process.env, TEST_ONLY: String(i) } }, (err, out, problems) => { if (err) failed++; done(out || problems); }));
+      took[i] = Date.now() - began;
     }
   };
   await Promise.all(Array.from({ length: Math.max(1, Math.floor(cpus().length / 2)) }, worker));
   process.stdout.write(results.join(''));
+  console.log(`the slowest: ${took.map((ms, i) => ({ ms, i })).sort((a, b) => b.ms - a.ms).slice(0, 5).map(({ ms, i }) => `${(ms / 1000).toFixed(0)}s for ${tests[i].name}`).join('; ')}`);
+  if (process.env.TEST_TIMES) took.forEach((ms, i) => console.log(`${ms} ${tests[i].name}`));
   console.log(`${tests.length - failed} of ${tests.length} passed in ${((Date.now() - started) / 1000).toFixed(1)}s`);
   process.exit(failed ? 1 : 0);
 }

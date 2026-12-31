@@ -235,7 +235,8 @@ export function rimSquare(pose: Pose, back: string, tx: number, ty: number): str
  * across and down are 0 to 3 on that side of the cube. Sides are 0 top, 1 left, 2 right, and 3, 4 and 5 behind them. */
 const mid = (v: number) => v === 1 || v === 2, high = (v: number) => v > 1;
 const cube = () => true, corner = (x: number, y: number, z: number) => !(high(x) && high(y) && high(z)), stairs = (x: number, _y: number, z: number) => z <= 3 - x;
-const jack = (x: number, y: number, z: number) => [x, y, z].filter(mid).length >= 2;
+const jack = (x: number, y: number, z: number) => [x, y, z].filter(mid).length >= 2, temple = (x: number, y: number, z: number) => z < 2 || (mid(x) && mid(y)), cross = (x: number, y: number) => mid(x) || mid(y);
+const twist = (x: number, y: number, z: number) => corner(x, y, z) && (high(x) || high(y) || high(z)), peak = (x: number, y: number, z: number) => x + y + z <= 5, three = (x: number, y: number, z: number) => x < 3 && y < 3 && z < 3;
 export const SHAPES: Form[] = [
   { name: 'CUBE', mines: 15, has: cube },
   { name: 'HOLES', mines: 13, holes: 14, has: cube },
@@ -244,17 +245,28 @@ export const SHAPES: Form[] = [
   { name: 'STRIPES', mines: 13, has: cube, gone: (u, v) => (u === 1 && v > 0) || (u === 3 && v === 0) },
   { name: 'WINDOW', mines: 13, has: cube, gone: (u, v) => mid(u) && mid(v) },
   { name: 'GATES', mines: 13, has: cube, gone: (u, v, side, x, y, z) => side % 3 !== 0 && z === 2 && !(side === 1 && mid(x)) && !(side === 4 && mid(y)) }, // a wall round the middle, with two ways through
+  { name: 'FANGS', mines: 14, has: cube, gone: (u, v, side) => side % 3 !== 0 && ((u === 1 && v < 2) || (u === 3 && v > 1)) },
+  { name: 'WEB', mines: 13, has: cube, gone: (u, v, side) => (side % 3 ? mid(u) && u + v === 3 : u % 3 === 0 && v % 3 === 0) },
+  { name: 'POOL', mines: 14, has: cube, gone: (u, v, side) => side % 3 === 0 && mid(u) && mid(v) },
   { name: 'CORNER', mines: 15, has: corner },
   { name: 'CORNER+', mines: 13, holes: 12, has: corner },
+  { name: 'CAVE', mines: 14, has: corner, gone: (u, v, side, x, y, z) => (side > 2 ? mid(u) && mid(v) : x + y + z === 5 && [x, y, z][2 - side] === 1) }, // the cells in the corner, and windows at the back
   { name: 'STAIRS', mines: 13, has: stairs },
   { name: 'STAIRS+', mines: 12, holes: 10, has: stairs },
+  { name: 'DECK', mines: 11, has: stairs, gone: (u, v, side, x, y) => (side === 0 ? mid(y) && x % 2 === 0 : side > 2 && side < 5 && mid(u) && mid(v)) },
   { name: 'JACK', mines: 8, has: jack },
   { name: 'JACK+', mines: 8, holes: 7, has: jack },
-  { name: 'TEMPLE', mines: 13, has: (x, y, z) => z < 2 || (mid(x) && mid(y)) },
-  { name: 'CROSS', mines: 14, has: (x, y) => mid(x) || mid(y) },
-  { name: 'TWIST', mines: 15, has: (x, y, z) => corner(x, y, z) && (high(x) || high(y) || high(z)) },
-  { name: 'PEAK', mines: 14, has: (x, y, z) => x + y + z <= 5 },
-  { name: 'THREE', mines: 8, odd: true, has: (x, y, z) => x < 3 && y < 3 && z < 3 },
+  { name: 'TEMPLE', mines: 13, has: temple },
+  { name: 'CASTLE', mines: 11, has: temple, gone: (_u, _v, side, x, y, z) => side === 0 && z === 1 && (x + y) % 2 === 1 },
+  { name: 'IGLOO', mines: 11, has: temple, gone: (u, v, side) => side % 3 !== 0 && v === 0 && mid(u) },
+  { name: 'CROSS', mines: 14, has: cross },
+  { name: 'CROSS+', mines: 12, holes: 12, has: cross },
+  { name: 'TWIST', mines: 15, has: twist },
+  { name: 'TWIST+', mines: 13, holes: 12, has: twist },
+  { name: 'PEAK', mines: 14, has: peak },
+  { name: 'PEAK+', mines: 12, holes: 10, has: peak },
+  { name: 'THREE', mines: 8, odd: true, has: three },
+  { name: 'RING', mines: 7, odd: true, has: three, gone: (u, v) => u === 1 && v === 1 },
   { name: 'MINI', mines: 3, has: (x, y, z) => mid(x) && mid(y) && mid(z) }, // the title screen has this one too
 ];
 export const MINI = SHAPES.length - 1;
@@ -264,11 +276,11 @@ export const MINI = SHAPES.length - 1;
  * not used anywhere else, and a clock that counts down from time. You get one go at that. convert.ts stops if a background needs too many tiles round a shape. */
 interface World { theme: string; back: string; shapes: string[]; bonus?: { theme: string; back: string; shape: string; time: number } }
 const WORLD_LIST: World[] = [
-  { theme: 'SKY', back: 'dots', shapes: ['MINI', 'THREE', 'CUBE', 'CROSS'], bonus: { theme: 'GREEN', back: 'dots', shape: 'HOLES', time: 180 } },
-  { theme: 'ICE', back: 'checks', shapes: ['CORNER', 'TWIST', 'TEMPLE'], bonus: { theme: 'AMBER', back: 'dots', shape: 'JACK', time: 90 } },
-  { theme: 'SPOOKY', back: 'stripes', shapes: ['HOLES', 'DIAMOND', 'CHECKS', 'WINDOW'], bonus: { theme: 'ARCADE', back: 'dots', shape: 'CROSS', time: 150 } },
-  { theme: 'MIAMI', back: 'arrows', shapes: ['STAIRS', 'JACK', 'STAIRS+', 'PEAK'], bonus: { theme: 'CGA', back: 'checks', shape: 'CUBE', time: 180 } },
-  { theme: 'SPACE', back: 'stars', shapes: ['CORNER+', 'JACK+', 'STRIPES', 'GATES'] },
+  { theme: 'SKY', back: 'dots', shapes: ['MINI', 'THREE', 'RING', 'JACK', 'CUBE', 'CROSS'], bonus: { theme: 'GREEN', back: 'dots', shape: 'HOLES', time: 180 } },
+  { theme: 'ICE', back: 'checks', shapes: ['CORNER', 'CAVE', 'TWIST', 'TEMPLE', 'CASTLE', 'IGLOO'], bonus: { theme: 'AMBER', back: 'dots', shape: 'JACK', time: 90 } },
+  { theme: 'SPOOKY', back: 'stripes', shapes: ['DIAMOND', 'FANGS', 'WEB', 'CHECKS', 'HOLES', 'WINDOW'], bonus: { theme: 'ARCADE', back: 'dots', shape: 'CROSS', time: 150 } },
+  { theme: 'MIAMI', back: 'arrows', shapes: ['STAIRS', 'POOL', 'DECK', 'STAIRS+', 'PEAK', 'PEAK+'], bonus: { theme: 'CGA', back: 'checks', shape: 'CUBE', time: 180 } },
+  { theme: 'SPACE', back: 'stars', shapes: ['CROSS+', 'TWIST+', 'CORNER+', 'JACK+', 'STRIPES', 'GATES'] },
 ];
 export const WORLDS = WORLD_LIST.length;
 const placeIn = (list: { name: string }[], name: string) => { const i = list.findIndex((s) => s.name === name); if (i < 0) throw new Error(`there is no ${name}`); return i; };
@@ -426,7 +438,7 @@ function makeShape(number: number): Shape {
 export function goneFrom(number: number): number[] {
   const { gone } = SHAPES[number];
   if (!gone) return [];
-  return shapeOf(number).poses[0].faces.flatMap(({ block, side }, i) => { const [x, y, z] = block.map((v) => v + (N - 1) / 2), [u, v] = [[x, y], [x, z], [y, z]][side % 3]; return gone(u, v, side, x, y, z) ? [i] : []; });
+  return shapeOf(number).poses[0].faces.flatMap(({ block, side }, i) => { const [x, y, z] = block.map((v) => Math.floor(v + (N - 1) / 2)), [u, v] = [[x, y], [x, z], [y, z]][side % 3]; return gone(u, v, side, x, y, z) ? [i] : []; });
 }
 
 /* ---- Where things are on the screen ---- */
@@ -576,7 +588,8 @@ function writeTop(bg: string[][], board: Board, flag = 'n3') {
   writeText(bg, pad(seconds), 16, 1);
   const level = levelOf(board), label = level && labelOf(level);
   if (label && board.state !== WON) writeText(bg, label, label.length < 5 ? 8 : 7, 1);
-  else if (label) for (let i = 0; i < 6; i++) clearSquare(bg, 7 + i, 1); // for the badges
+  else if (label) for (let i = 0; i < 8; i++) clearSquare(bg, 6 + i, 1); // for the badges
+  if (level?.number && board.state === READY) writeText(bg, 'WORLD', 7, 0); // only until you start, since it is a lot to have above the shape
 }
 export const badgeSprites = (badges: number[]): Sprite[] => badges.map((n, i) => ({ x: W / 2 - badges.length * 4 + i * 8, y: 8, pixels: BADGES[n][1].split(' ').flatMap((r, y) => [...r].flatMap((c, x): Pixel[] => (c === '#' ? [[x, y, BADGES[n][0]]] : []))) }));
 const pad = (n: number) => String(n).padStart(3, '0');
@@ -653,7 +666,7 @@ export function draw(board: Board): Shot {
     writeText(bg, `+${behind}`, 1, 17);
     writeSmall(bg, HIDDEN, HIDDEN_AT.col);
   }
-  if (!board.menu && state === READY) writeText(bg, 'START', 14, 17);
+  if (!board.menu && state === READY) if (levelOf(board)) writeText(bg, 'MAP>', 15, 17); else writeText(bg, 'START', 14, 17);
   if (state === WON && board.badges) sprites.push(...badgeSprites(board.badges));
   return { bg, ...dropCrowded(sprites), faces: facing.slice(0, 3), look: lookOf(board), glow: board.glow, theme, names: isIdle ? { yellow: INK.idle } : wonNames(board) };
 }
