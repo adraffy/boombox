@@ -2,14 +2,14 @@
 // with what model.ts says they should be. Screenshots go to build/shots/. Run with `make test`.
 import { loadGame, boot as bootRom, test, check, finish, type GameBoy, type Key } from './emulator.ts';
 import * as model from './model.ts';
-import * as title from './title.ts';
+import type { Title } from './title.ts';
 import type { Board, Colour } from './model.ts';
 import { COVERED, FLAGGED, HOLE, LOST, NEAR_LEFT, OPENED, PLAY, READY, WON, goneFrom, poseOf, random, shapeOf, turned } from './model.ts';
 
 const game = loadGame('boombox'), DIRS = model.DIRS as ('up' | 'down' | 'left' | 'right')[];
 const SHAPES = model.SHAPES.slice(0, model.LEVEL_COUNT), CUBE = 0, HOLES = SHAPES.findIndex((s) => s.holes), LEVELS = SHAPES.map((s, i) => ({ ...s, shape: i, missing: goneFrom(i).length + (s.holes || 0) }));
 // Levels that share a shape turn in the same way, so the longest tests use the first one of each shape, and one with holes.
-const DIFFERENT = LEVELS.filter(({ shape }) => shape === HOLES || SHAPES.findIndex((_, i) => shapeOf(i) === shapeOf(shape)) === shape);
+const DIFFERENT = LEVELS.filter(({ shape }) => shape === HOLES || SHAPES.findIndex((_, i) => model.sameShape(i, shape)) === shape);
 async function boot(shape = CUBE, wait = 30, debug = false) {
   const gb = await bootRom(game);
   gb.frame(wait);
@@ -91,13 +91,15 @@ function nextMove({ shape, mark, count, mine }: Board): Move {
 }
 
 /* ---- The title ---- */
-const titleNow = (gb: GameBoy): title.Title => ({ floor: gb.get('title_floor'), ray: gb.get('title_ray'), tone: gb.get('title_tone'), press: !!gb.get('title_press'), scene: gb.get('title_scene') });
-const checkTitle = (gb: GameBoy, where: string) => { if (gb.get('rays_waiting') === 1) gb.frame(); comparePixels(gb, model.flatten(title.drawTitle(titleNow(gb))), gb.pixels(), `${where}, ${JSON.stringify(titleNow(gb))}`); };
+const loadTitle = () => import('./title.ts'); // this plays the computer's games, so only the tests that need it wait for it
+const titleNow = (gb: GameBoy): Title => ({ floor: gb.get('title_floor'), ray: gb.get('title_ray'), tone: gb.get('title_tone'), press: !!gb.get('title_press'), scene: gb.get('title_scene') });
+const checkTitle = async (gb: GameBoy, where: string) => { const title = await loadTitle(); if (gb.get('rays_waiting') === 1) gb.frame(); comparePixels(gb, model.flatten(title.drawTitle(titleNow(gb))), gb.pixels(), `${where}, ${JSON.stringify(titleNow(gb))}`); };
 
 /* ---- Tests ---- */
-const FILM_FRAMES = title.FILM.reduce((n, s) => n + s.frames, 0), PARTS = 4;
+const PARTS = 4;
 for (let part = 0; part < PARTS; part++) test(`the title: every scene, colour and step looks right and stays as long as it should (${part + 1})`, async () => {
-  const gb = await bootRom(game), seen = new Set<string>(), length = Math.ceil(FILM_FRAMES / PARTS) + 60;
+  const title = await loadTitle(), length = Math.ceil(title.FILM.reduce((n, s) => n + s.frames, 0) / PARTS) + 60;
+  const gb = await bootRom(game), seen = new Set<string>();
   let scene = -1, since = 0, whole = false, checked = 0;
   gb.frame(8 + part * (length - 60));
   for (let i = 0; i < length; i++, since++) {
@@ -123,7 +125,7 @@ test('START leaves the title and nothing else does, and the screen is dark in be
     const gb = await bootRom(game);
     gb.frame(wait);
     for (const key of ['A', 'B', 'select', 'left', 'up'] as const) { gb.hold(key); gb.frame(4); gb.hold(); gb.frame(2); }
-    checkTitle(gb, 'after the other buttons');
+    await checkTitle(gb, 'after the other buttons');
     let dark = 0, i = 0;
     gb.hold('start');
     for (; i < 60 && !(dark && gb.get('state') === READY && !gb.get('busy')); i++) {
@@ -131,7 +133,7 @@ test('START leaves the title and nothing else does, and the screen is dark in be
       gb.frame();
       const px = gb.pixels(), first = px.readUInt32LE(0);
       if (Array.from({ length: 160 * 144 }, (_, k) => px.readUInt32LE(k * 4)).every((v) => v === first)) dark++;
-      else if (!dark) checkTitle(gb, 'on the way out');
+      else if (!dark) await checkTitle(gb, 'on the way out');
       else break;
     }
     check(dark > 0 && dark < 25, `the screen was dark for ${dark} frames`);
@@ -624,7 +626,7 @@ test('whatever is in memory at the start, the title shows and then the first lev
     const gb = await bootRom(game);
     for (let at = 0xc000; at < 0xe000; at++) gb.poke(at, junk);
     gb.frame(40);
-    checkTitle(gb, `memory full of ${junk}`);
+    await checkTitle(gb, `memory full of ${junk}`);
     press(gb, 'start');
     check(gb.get('state') === READY && gb.get('shape') === 0 && !gb.get('near_only'), `memory full of ${junk} spoiled the start`);
     checkScreen(gb, `memory full of ${junk}`);

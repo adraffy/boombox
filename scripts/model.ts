@@ -334,11 +334,16 @@ function makePose(blocks: Vec[]): Pose {
   };
 }
 
-const SHAPE_CACHE = new Map<string, Shape>();
-export function shapeOf(number: number): Shape {
-  const { has } = SHAPES[number], start: Vec[] = [];
-  for (let i = 0; i < N ** 3; i++) { const p = [i % N, ((i / N) | 0) % N, (i / N / N) | 0]; if (has(p[0], p[1], p[2])) start.push(p.map((v) => v - (N - 1) / 2)); }
-  const id = start.join(';');
+const SHAPE_CACHE = new Map<string, Shape>(), BY_NUMBER: Shape[] = [];
+export const shapeOf = (number: number): Shape => (BY_NUMBER[number] ??= makeShape(number));
+function madeOf(number: number): Vec[] {
+  const { has } = SHAPES[number], blocks: Vec[] = [];
+  for (let i = 0; i < N ** 3; i++) { const p = [i % N, ((i / N) | 0) % N, (i / N / N) | 0]; if (has(p[0], p[1], p[2])) blocks.push(p.map((v) => v - (N - 1) / 2)); }
+  return blocks;
+}
+export const sameShape = (a: number, b: number) => madeOf(a).join(';') === madeOf(b).join(';'); // levels can share one
+function makeShape(number: number): Shape {
+  const start = madeOf(number), id = start.join(';');
   const made = SHAPE_CACHE.get(id);
   if (made) return made;
 
@@ -531,6 +536,18 @@ export function dropCrowded(sprites: Sprite[]) {
   return { sprites, dropped };
 }
 
+// The part of a picture that is the same whatever is on the cells: the background and where it meets the shape. The rest is ''.
+const BEHIND = new Map<Pose, Record<string, string[][]>>();
+function behindOf(pose: Pose, back: string): string[][] {
+  if (!BEHIND.has(pose)) BEHIND.set(pose, {});
+  return (BEHIND.get(pose)![back] ??= (() => {
+    const bg = Array.from({ length: H }, () => Array<string>(W).fill('')), isRim = new Set(pose.rim.map(String));
+    writeBack(bg, back, (tx, ty) => !isRim.has(`${tx},${ty}`) && !hasCells(pose, tx, ty));
+    for (const [tx, ty] of pose.rim) rimSquare(pose, back, tx, ty).forEach((c, i) => { bg[ty * 8 + (i >> 3)][tx * 8 + (i & 7)] = c; });
+    return bg;
+  })());
+}
+
 export function draw(board: Board): Shot {
   if (board.burst) return drawBurst(board);
   const { state, view, mark, cursor, blown, facing } = board, pose = poseOf(board), { near } = shapeOf(board.shape);
@@ -548,10 +565,7 @@ export function draw(board: Board): Shot {
     else if (picture && !fits && !canOverflow(pose, s)) throw new Error(`ran out of sprites at slot ${s}`);
     looks.push({ base, picture });
   }
-  const bg = Array.from({ length: H }, (_, y) => Array.from({ length: W }, (_, x) => background(pose, x, y, (s) => looks[s])));
-  const back = backOf(board), isRim = new Set(pose.rim.map(String));
-  writeBack(bg, back, (tx, ty) => !isRim.has(`${tx},${ty}`) && !hasCells(pose, tx, ty));
-  for (const [tx, ty] of pose.rim) rimSquare(pose, back, tx, ty).forEach((c, i) => { bg[ty * 8 + (i >> 3)][tx * 8 + (i & 7)] = c; });
+  const lookAt = (s: number) => looks[s], bg = behindOf(pose, backOf(board)).map((row, y) => row.map((c, x) => c || background(pose, x, y, lookAt)));
   writeTop(bg, board);
   const inView = new Set(view.slice(0, pose.full)), behind = near[here].filter((c) => mark[c] !== HOLE && !inView.has(c)).length;
   if (board.menu) { writeText(bg, board.menu[0], 1, 17); writeText(bg, board.menu[1], 9, 17); }
