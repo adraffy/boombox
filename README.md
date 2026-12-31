@@ -17,13 +17,13 @@ That erases what is on the cartridge. Add `--try` to play it without writing any
 ## Controls
 
 | Button | What it does |
-|---|---|
-| <img src="images/buttons/dpad.png" alt="D-pad" height="24"> | Moves the cursor. Walking off an edge turns the box |
-| <img src="images/buttons/a.png" alt="A" height="24"> | Opens a cell. On a number with enough flags round it, opens the rest |
-| <img src="images/buttons/b.png" alt="B" height="24"> | Puts up a flag, or takes it down |
-| <img src="images/buttons/b.png" alt="B" height="24"> + <img src="images/buttons/dpad.png" alt="D-pad" height="24"> | Turns the box |
-| <img src="images/buttons/select.png" alt="Select" height="24"> | Shows only the numbers next to the cursor |
-| <img src="images/buttons/start.png" alt="Start" height="24"> | Next level, before the first cell. With <img src="images/buttons/b.png" alt="B" height="24">, the one before. After a win or a loss, deals again |
+|:---:|---|
+| <img src="images/buttons/dpad.png" alt="D-pad" height="30" align="absmiddle"> | Moves the cursor. Walking off an edge turns the box |
+| <img src="images/buttons/a.png" alt="A" height="24" align="absmiddle"> | Opens a cell. On a number with enough flags round it, opens the rest |
+| <img src="images/buttons/b.png" alt="B" height="24" align="absmiddle"> | Puts up a flag, or takes it down |
+| <img src="images/buttons/b-dpad.png" alt="B + D-pad" height="30" align="absmiddle"> | Turns the box |
+| <img src="images/buttons/select.png" alt="Select" height="24" align="absmiddle"> | Shows only the numbers next to the cursor |
+| <img src="images/buttons/start.png" alt="Start" height="24" align="absmiddle"> | Next level, before the first cell. With B, the one before. After a win or a loss, deals again |
 
 The first cell is always safe. Numbers count mines round the corner too, and `+2 HIDDEN` means two of the cells touching the cursor's are out of sight. Cells that look like dents are holes, and don't count.
 
