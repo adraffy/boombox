@@ -34,11 +34,11 @@ export function stillOf(n: number): Still {
       for (let w = 0; w < WORLDS; w++) put(levelsOf(w).at(-1)!, 16 + w * 32, 72, 5);
       write('TITLE>', 104, 17, 'n1');
     } else {
-      const places = placesOf(n), isLast = !LEVELS.some((l) => !l.number && l.world === n);
+      const places = placesOf(n);
       write(`WORLD ${n + 1}`, 20, 1, 'white');
       write('CLEAR!', 84, 1, 'star');
       levelsOf(n).forEach((level, i) => put(level, places[i][0] * 8 + 12, places[i][1] * 8 - 18, 4));
-      write(isLast ? 'NEXT>' : 'BONUS>', isLast ? 112 : 104, 17, 'n1');
+      write('NEXT>', 112, 17, 'n1');
     }
     write('TOTAL', 40, TOTAL_ROW, 'n1');
     // Stars, in the squares that are empty and will stay so.

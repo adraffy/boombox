@@ -55,6 +55,8 @@ uint8_t *hidden_screen(void);
 void draw_top(void);
 const uint8_t *near_of(uint8_t id);
 OAM_item_t *place_badges(OAM_item_t *obj);
+extern uint8_t arrow_side;
+OAM_item_t *place_arrows(OAM_item_t *obj);
 uint8_t side_of(uint8_t slot);      /* 0 top, 1 left, 2 right */
 OAM_item_t *place_blast(OAM_item_t *obj);          /* the mine you hit, with the cursor on it, if it is in view */
 void fill_back(uint8_t *attrs);     /* fills MAP_TILES with the background, and attrs with its colours. It swaps in another bank */

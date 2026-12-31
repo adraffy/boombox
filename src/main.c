@@ -338,6 +338,21 @@ OAM_item_t *place_badges(OAM_item_t *obj) {
     return obj;
 }
 
+/* Which way the D-pad moves the cursor, in the corner: see ARROW_WAYS in model.ts. */
+uint8_t arrow_side;               /* the side that the cursor is on, or NONE if there are no arrows */
+
+OAM_item_t *place_arrows(OAM_item_t *obj) {
+    uint8_t i;
+    const uint8_t *way = arrow_ways + (arrow_side << 2), *at = arrow_places;
+    for (i = 0; i < ARROWS; i++, obj++, way++) {
+        obj->x = *at++;
+        obj->y = *at++;
+        obj->tile = ARROW_TILE + (i == 4 ? 2 : *way & 3);
+        obj->prop = i == 4 ? 0 : (*way & (S_FLIPX | S_FLIPY)) | theme.sprite_palette[ARROW_INK - 1];
+    }
+    return obj;
+}
+
 /* The mine you hit: a red cell with a white explosion, and the cursor round it. */
 OAM_item_t *place_blast(OAM_item_t *obj) {
     uint8_t s, i, side;
@@ -419,6 +434,8 @@ static void look_at_slots(void) {
         BASE8[s] = under << 3;
     }
     if (state == STATE_WON) obj = place_badges(obj);
+    arrow_side = state <= STATE_PLAY && !menu ? side_of(cursor) : NONE;
+    if (arrow_side != NONE && obj <= last - ARROWS) obj = place_arrows(obj);
     for (; obj != last; obj++) obj->y = 0;
 }
 

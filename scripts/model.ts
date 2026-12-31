@@ -38,6 +38,7 @@ export interface Board {
   level?: number;                      // its place in LEVELS. Without one it is just a shape, picked in the debug menu
   best?: number; isBest?: boolean; badges?: number[]; // for a win: the best time so far, whether this is it, and what is in BADGES for the levels of this world
   menu?: [string, string];             // the line of the debug menu that is on show
+  noArrows?: boolean;                  // the title has none in the corner
 }
 export interface Shot { bg: string[][]; sprites: Sprite[]; dropped: number; look: Look; glow?: number; heat?: number; faces?: number[]; names?: Record<string, Colour>; theme?: number }
 interface TurnSquare { tx: number; ty: number; slots: number[]; sides: number[]; pixels: number[] }
@@ -272,7 +273,7 @@ export const SHAPES: Form[] = [
 export const MINI = SHAPES.length - 1;
 
 /* ---- Levels ----
- * Each world has its own colours and background, and a clock that counts up. After it comes a bonus level, with colours that are
+ * Each world has its own colours and background, and a clock that counts up. Half way through comes a bonus level, with colours that are
  * not used anywhere else, and a clock that counts down from time. You get one go at that. convert.ts stops if a background needs too many tiles round a shape. */
 interface World { theme: string; back: string; shapes: string[]; bonus?: { theme: string; back: string; shape: string; time: number } }
 const WORLD_LIST: World[] = [
@@ -284,10 +285,17 @@ const WORLD_LIST: World[] = [
 ];
 export const WORLDS = WORLD_LIST.length;
 const placeIn = (list: { name: string }[], name: string) => { const i = list.findIndex((s) => s.name === name); if (i < 0) throw new Error(`there is no ${name}`); return i; };
-export const LEVELS = WORLD_LIST.flatMap(({ theme, back, shapes, bonus }, world): Level[] => [
-  ...shapes.map((name, i) => ({ shape: placeIn(SHAPES, name), theme: placeIn(THEMES, theme), back, world, number: i + 1, time: 0 })),
-  ...(bonus ? [{ shape: placeIn(SHAPES, bonus.shape), theme: placeIn(THEMES, bonus.theme), back: bonus.back, world, number: 0, time: bonus.time }] : []),
-]);
+export const LEVELS = WORLD_LIST.flatMap(({ theme, back, shapes, bonus }, world): Level[] => {
+  const list = shapes.map((name, i): Level => ({ shape: placeIn(SHAPES, name), theme: placeIn(THEMES, theme), back, world, number: i + 1, time: 0 }));
+  if (bonus) list.splice(shapes.length >> 1, 0, { shape: placeIn(SHAPES, bonus.shape), theme: placeIn(THEMES, bonus.theme), back: bonus.back, world, number: 0, time: bonus.time });
+  return list;
+});
+// Each world opens one level at a time, and all of them can be started. A bonus level holds nothing up, since you may lose it: the level
+// before it opens both that and the next one.
+export function isOpen(level: number, best: (number | null)[]): boolean {
+  const before = LEVELS[level - 1]?.number === 0 ? level - 2 : level - 1;
+  return LEVELS[before]?.world !== LEVELS[level].world || best[before] !== null || best[level] !== null;
+}
 export const usual = (shape: number) => LEVELS.find((l) => l.number && l.shape === shape)!; // the level that a shape belongs to
 export const labelOf = ({ world, number }: Level) => (number ? `${world + 1}-${number}` : 'BONUS');
 // After a win, the top of the screen has a square for each level of the world and a star for its bonus level: not solved yet, then solved.
@@ -608,7 +616,7 @@ export const badgeSprites = (badges: number[]): Sprite[] => badges.map((n, i) =>
 const pad = (n: number) => String(n).padStart(3, '0');
 // What START does, at the end of the bottom line.
 function writeNext(bg: string[][], board: Board) {
-  const level = levelOf(board), s = !level || (board.state === LOST && level.number) ? '' : level.number ? 'NEXT>' : `WORLD ${level.world + 2}>`;
+  const level = levelOf(board), s = !level || (board.state === LOST && level.number) ? '' : 'NEXT>';
   if (s) writeText(bg, s, 19 - s.length, 17); else writeText(bg, 'START', 14, 17);
 }
 function writeWon(bg: string[][], board: Board) {
@@ -647,6 +655,22 @@ function behindOf(pose: Pose, back: string): string[][] {
 export const ICONS: [col: number, art: string][] = [[1, '..#.. .###. ##### ..... ##### .###. ..#..'], [9, '...#. ..##. .###. ####. .###. ..##. ...#.'], [17, '.#... .##.. .###. .#### .###. .##.. .#...']];
 export const iconSprite = ([col, art]: [number, string]): Sprite => ({ x: col * 8, y: 17 * 8, pixels: art.split(' ').flatMap((r, y) => [...r].flatMap((c, x): Pixel[] => (c === '#' ? [[x + 1, y, 'n1']] : []))) });
 
+/* Which way the D-pad moves the cursor, in the corner until the game is over. It depends on the side that the cursor is on: up goes up and
+ * to the right on the top, but straight up on the others. Two arrows are enough, since sprites can be mirrored. Their edge is dark, so that
+ * they show on any background. */
+const edged = (art: string) => { const rows = ['.'.repeat(8), ...art.split(' ').map((r) => `.${r}.`), '.'.repeat(8)]; return rows.map((r, y) => [...r].map((c, x) => (c === '#' ? '#' : [-1, 0, 1].some((v) => [-1, 0, 1].some((u) => rows[y + v]?.[x + u] === '#')) ? 'o' : '.')).join('')); };
+export const ARROWS = ['..##.. .####. ##..## ..##.. ..##.. ..##..', '..#### ....## ...#.# ..#..# .#.... #.....', '..##.. ..##.. ###### ###### ..##.. ..##..'].map(edged); // straight, slanted, and the D-pad
+const FLIP_X = 0x20, FLIP_Y = 0x40; // these and the slanted one, for up, down, left and right on the top, the left and the right
+export const ARROW_WAYS = [[1, 1 | FLIP_X | FLIP_Y, 1 | FLIP_X, 1 | FLIP_Y], [0, FLIP_Y, 1 | FLIP_X, 1 | FLIP_Y], [0, FLIP_Y, 1 | FLIP_X | FLIP_Y, 1]];
+export const ARROW_PLACES: [x: number, y: number][] = [[141, 18], [141, 34], [133, 26], [149, 26], [141, 26]]; // the D-pad is last
+export const ARROW_INK = 5; // the colour of this number
+function arrowSprites(side: number, theme: number): Sprite[] {
+  return ARROW_PLACES.map(([x, y], i) => {
+    const way = ARROW_WAYS[side][i] ?? 2;
+    return { x, y, pixels: ARROWS[way & 3].flatMap((r, v) => [...r].flatMap((c, u): Pixel[] => (c === '.' ? [] : [[way & FLIP_X ? 7 - u : u, way & FLIP_Y ? 7 - v : v, c === 'o' ? D : i > 3 ? 'n1' : spriteInk(ARROW_INK, theme)]]))) };
+  });
+}
+
 const themeOf = (board: Board) => board.theme ?? usual(board.shape).theme;
 // The text is gold when the time is a new best.
 const wonNames = (board: Board): Record<string, Colour> | undefined => (board.state === WON && board.isBest ? { text: colourOf('star', [], themeOf(board)) } : undefined);
@@ -681,6 +705,7 @@ export function draw(board: Board): Shot {
   }
   if (!board.menu && state === READY) if (levelOf(board)) writeText(bg, 'MAP>', 15, 17); else writeText(bg, 'START', 14, 17);
   if (state === WON && board.badges) sprites.push(...badgeSprites(board.badges));
+  if (!over && !board.menu && !board.noArrows && sprites.length <= 40 - ARROW_PLACES.length) sprites.push(...arrowSprites(pose.faces[cursor].side, theme));
   return { bg, ...dropCrowded(sprites), faces: facing.slice(0, 3), look: lookOf(board), glow: board.glow, theme, names: isIdle ? { yellow: INK.idle } : wonNames(board) };
 }
 
@@ -879,7 +904,7 @@ export function turned<B extends Pick<Board, 'shape' | 'pose' | 'view' | 'facing
 export function drawTurn(board: Board, turn: number, step: number): Shot {
   const back = turn & 1, axis = turn >> 1, at = back ? turned(board, turn) : board, number = back ? TURN_STEPS - step : step + 1;
   const picture = turnPicture(poseOf(at), axis, number), plan = turnPlan(axis, number), theme = themeOf(board), looks = at.view.map((id) => contents(at, id, false));
-  const bg: string[][] = Array.from({ length: H }, () => Array(W).fill(D)), sprites: Sprite[] = [];
+  const bg: string[][] = Array.from({ length: H }, () => Array(W).fill(D)), sprites: Sprite[] = [], hasArrows = board.state <= PLAY && !board.noArrows;
   writeBack(bg, backOf(board), (tx, ty) => !picture.squares.some((q) => q.tx === tx && q.ty === ty), { '.': D, '+': 'C0', o: 'R0', '#': 'n1' });
   writeTop(bg, board);
   picture.squares.forEach(({ tx, ty, slots }, i) => {
@@ -888,11 +913,12 @@ export function drawTurn(board: Board, turn: number, step: number): Shot {
   });
   looks.forEach(({ picture: name }, s) => {
     const spot = picture.spots[s];
-    if (!name || !spot || sprites.length === 40) return;
+    if (!name || !spot || sprites.length === (hasArrows ? 40 - ARROW_PLACES.length : 40)) return;
     const [x, y] = spot;
     sprites.push({ x: x - +(name === 'star'), y, pixels: PICTURES[name].split(' ').flatMap((row, v) => [...row].flatMap((c, u): Pixel[] => (c === '.' ? [] : [[u, v, c === 'o' || c === 's' ? D : c === 'r' ? 'n8' : spriteInk(name, theme)]]))) });
   });
   if (board.state === WON && board.badges) sprites.push(...badgeSprites(board.badges));
+  if (hasArrows) sprites.push(...arrowSprites(poseOf(board).faces[board.cursor].side, theme)); // the same ones until it stops
   const names: Record<string, Colour> = { Cl: faceColour(board.facing[1], 1, false, theme), ...wonNames(board) };
   plan.order.forEach((side, i) => { if (side !== undefined) for (const open of [false, true]) names[`${open ? 'R' : 'C'}${i}`] = turnColour(plan, i, at.facing[side], open, theme); });
   return { bg, ...dropCrowded(sprites), names, look: lookOf(board), glow: board.glow, theme };

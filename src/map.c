@@ -1,5 +1,5 @@
-/* The map: a row for each world, with a square for each level and a star for its bonus level. All of them can be played from the
- * start. map.ts makes the picture, and this puts in what you have solved, the cursor, and the two lines at the bottom.
+/* The map: a row for each world, with a square for each level and a star for its bonus level. Any world can be started, and each opens
+ * one level at a time. map.ts makes the picture, and this puts in what you have solved, the cursor, and the two lines at the bottom.
  *
  * Its tiles go where the turning pictures do, so the game's own stay where they are. It is drawn on the hidden screen, like a level.
  *
@@ -38,6 +38,21 @@ static void write_lines(void) {
     else put_text(BOTTOM_LINE + 11, "BEST ---");
 }
 
+/* A level opens when the one before it is solved. A bonus level holds nothing up, since you may lose it. */
+static uint8_t is_open(uint8_t n) {
+    uint8_t before = n - 1;
+    if (best[n] != NOT_SOLVED || !n) return 1;
+    if (!levels[before].number) before--;
+    return levels[before].world != levels[n].world || best[before] != NOT_SOLVED;
+}
+
+/* Where the D-pad goes from the level the cursor is on. In another world that may not be open yet, and then it is the last one that is. */
+static uint8_t next_spot(uint8_t direction) {
+    uint8_t to = map_spots[map_level].to[direction];
+    if (levels[to].world != levels[map_level].world) while (!is_open(to)) to--;
+    return is_open(to) ? to : map_level;
+}
+
 static void send_lines(void) {
     set_tiles(0, 16, 20, 1, screen, FIRST_LINE);
     set_tiles(0, 17, 20, 1, screen, BOTTOM_LINE);
@@ -68,11 +83,13 @@ uint8_t show_map(uint8_t from) BANKED {
     send_all(map_data[1].bank, 1, MAP_FIRST, map_data[1].at, MAP_TILE_COUNT);
     far_copy(map_data[0].bank, MAP_TILES, map_data[0].at, ROWS_18);
     for (i = 0, spot = map_spots; i < LEVELS; i++, spot++)
-        MAP_TILES[spot->at] = MARK_FIRST + (levels[i].number ? 0 : 2) + (best[i] != NOT_SOLVED);
+        MAP_TILES[spot->at] = MARK_FIRST + (levels[i].number ? 0 : 3) + (best[i] != NOT_SOLVED ? 2 : is_open(i));
     screen = hidden_screen();
     vsync();
     send(VBK_TILES, screen, MAP_TILES, ROWS_18 / 16);
-    send(1, (uint8_t *)0x8000, map_corner, 1);
+    VBK_REG = 1;
+    set_sprite_data(0, 1, map_corner);      /* not send(), which needs data at a multiple of 16 */
+    VBK_REG = 0;
     far_copy(map_data[0].bank, MAP_TILES, map_data[0].at + ROWS_18, ROWS_18);
     vsync();
     send(VBK_ATTRIBUTES, screen, MAP_TILES, ROWS_18 / 16);
@@ -107,7 +124,7 @@ uint8_t show_map(uint8_t from) BANKED {
         }
         direction = direction_now();
         if (direction != NONE && !waiting) {
-            i = map_spots[map_level].to[direction];
+            i = next_spot(direction);
             if (i != map_level) {
                 speed = 4;
                 level = map_level = i;

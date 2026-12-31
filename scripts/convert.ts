@@ -189,7 +189,7 @@ for (const s of EXAMPLES) {
 }
 blastFirst.push(blastTiles.length);
 // Leaning digits go wherever there is room left: with the sprites, with the explosion, and the rest after the background tiles.
-const FIRST_PART = 96, SECOND_TILE = 32, ICON_TILE = 128 - model.ICONS.length - model.BADGES.length - cheer.SPARK_ART.length, BADGE_TILE = ICON_TILE + model.ICONS.length, SPARK_TILE = BADGE_TILE + model.BADGES.length;
+const FIRST_PART = 96, SECOND_TILE = 32, ICON_TILE = 128 - model.ICONS.length - model.ARROWS.length - model.BADGES.length - cheer.SPARK_ART.length, ARROW_TILE = ICON_TILE + model.ICONS.length, BADGE_TILE = ARROW_TILE + model.ARROWS.length, SPARK_TILE = BADGE_TILE + model.BADGES.length;
 const leaning: number[][] = [], leaningAt = [1, 2].flatMap((side) => [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n): { tile: number; bank: number; last?: boolean } => {
   const tile = drawn(model.artOf(n, side), 1);
   if (sprites.length < SECOND_TILE) return { tile: sprites.push(tile) - 1, bank: 0 };
@@ -369,6 +369,7 @@ const arrays: [type: string, name: string, data: (number | string)[]][] = [], pu
 put('font_index', fontIndex.map((t, i) => (model.LOST_ONLY.includes(String.fromCharCode(i + 32)) ? LOST_FIRST + t : place(t))));
 put('hidden_tiles', hidden.map(place));
 put('high_tiles', highDigits.map((t) => place(t.tile)));
+put('arrow_ways', model.ARROW_WAYS.flat()); put('arrow_places', model.ARROW_PLACES.flatMap(([x, y]) => [x + 8, y + 16]));
 put('high_colours', highDigits.map((t) => t.attr)); // and which way up they are
 put('clear_tiles', clear.map((t) => LOST_FIRST + t));
 put('cursor_x', cursorAt.map((p) => p[0]), 'int8_t');
@@ -400,7 +401,7 @@ const farArrays: typeof arrays = [['far_t', 'title_scenes', places(titles.film)]
   // maps: tiles then colours, without the line round the cube and then with it. The rest are for debug.c
   ['char', 'back_names', model.BACK_NAMES.flatMap((n) => [...n.toUpperCase().padEnd(8)].map((c) => `'${c}'`))], ['char', 'theme_names', THEMES.flatMap((t) => [...t.name.padEnd(8)].map((c) => `'${c}'`))],
   ['uint8_t', 'icon_at', model.ICONS.map(([col]) => col)],
-  ['uint8_t', 'icon_tiles', [...model.ICONS.flatMap((icon) => spriteTile(model.iconSprite(icon).pixels.map(([x, y]) => [x, y, 1]))), ...model.badgeSprites(model.BADGES.map((_, i) => i)).flatMap((b) => spriteTile(b.pixels.map(([x, y, ink]) => [x, y, ink === 'star' ? 2 : 1]))), ...cheers.sparkTiles]],
+  ['uint8_t', 'icon_tiles', [...model.ICONS.flatMap((icon) => spriteTile(model.iconSprite(icon).pixels.map(([x, y]) => [x, y, 1]))), ...model.ARROWS.flatMap((art, i) => spriteTile(art.flatMap((r, y) => [...r].flatMap((c, x): [number, number, number][] => (c === '.' ? [] : [[x, y, c === '#' ? 1 : i === 2 ? 3 : 2]]))))), ...model.badgeSprites(model.BADGES.map((_, i) => i)).flatMap((b) => spriteTile(b.pixels.map(([x, y, ink]) => [x, y, ink === 'star' ? 2 : 1]))), ...cheers.sparkTiles]],
   ['uint8_t', 'last_picture', [...lastPicture, ...starTile]], // for a loss, then for a win
   ['level_t', 'levels', LEVELS.map((l) => `{${l.shape},${l.theme},${model.BACK_NAMES.indexOf(l.back)},${l.world},${l.number},${l.time}}`)],
   ['cheer_t', 'cheers', cheers.cheers.map((c) => `{${c.map.bank},(const uint8_t *)${c.map.at},${c.tiles.bank},(const uint8_t *)${c.tiles.at},${c.count},{${c.colours}}}`)], ['far_t', 'fire_film', places([cheers.film])], ['uint16_t', 'fire_colours', cheers.colours],
@@ -412,7 +413,7 @@ const defines = { TILE_BLANK: place(0), SPRITE_TILE_COUNT: sprites.length, BLAST
   CELLS, NEAR, NEAR_LEFT: model.NEAR_LEFT, SHAPE_COUNT: SHAPES.length, PICTURE_COUNT: PICTURE_NAMES.length, LOOK_PICTURE: BASES.length - 1,
   PIC_FLAG: PIC('flag'), PIC_MINE: PIC('mine'), PIC_CROSS: PIC('cross'), PIC_DOT: PIC('dot'), PIC_BOOM: PIC('boom'), PIC_BLAST: PIC('blast'),
   HIDDEN_COL: model.HIDDEN_AT.col, HIDDEN_WIDTH: hidden.length, HIDDEN_FIRST: place(hidden[0]), WORLD_COL: model.WORLD_AT.col, CLEAR_WIDTH: clear.length, SPRITE_WHITE_POLE: whitePole, SPRITE_CURSOR: cursorFirst, BACK_FIRST: place(backFirst), BACK_TILES: model.BACK_TILES, BACK_COUNT: model.BACK_NAMES.length, RIM_FIRST, ICON_FLAG: place(iconFlag.tile), ICON_FLAG_ATTR: iconFlag.attr,
-  TURN_STEPS, TURN_COLOURS: model.TURN_PALETTES.length * 4, FIRST_PART, SECOND_TILE, ICON_TILE, ICONS: model.ICONS.length, BADGE_TILE, OTHER_TILES: 128 - ICON_TILE, LEVELS: LEVELS.length, WORLDS: model.WORLDS, THEMES: THEMES.length, MOST_BADGES: IN_WORLD + 1, IN_WORLD, MAP_FIRST, MARK_FIRST, MAP_TILE_COUNT: map.count,
+  TURN_STEPS, TURN_COLOURS: model.TURN_PALETTES.length * 4, FIRST_PART, SECOND_TILE, ICON_TILE, ICONS: model.ICONS.length, ARROW_TILE, ARROWS: model.ARROW_PLACES.length, ARROW_INK: model.ARROW_INK, BADGE_TILE, OTHER_TILES: 128 - ICON_TILE, LEVELS: LEVELS.length, WORLDS: model.WORLDS, THEMES: THEMES.length, MOST_BADGES: IN_WORLD + 1, IN_WORLD, MAP_FIRST, MARK_FIRST, MAP_TILE_COUNT: map.count,
   THEME_BANK: themesAt.bank, THEME_TURNS: plans.length * 3 * 6 * 2, FIRE_STEPS: cheer.FIRE_STEPS, FIRE_FRAMES: cheer.FIRE_FRAMES, FIRE_EVERY: cheer.FIRE_EVERY, FIRE_BYTES: cheer.SPARKS_AT_ONCE * 4, TOTAL_ROW: cheer.TOTAL_ROW, TOTAL_COL: cheer.TOTAL_COL,
   COLOUR_ONE: rgb(model.colourOf('n1')), COLOUR_RED: rgb(model.colourOf('n3')), COLOUR_WHITE: rgb(model.colourOf('white')),
   BACK_RED: rgb(model.RED_BACK), BACK_EMBER: rgb(model.EMBER_BACK), COLOUR_MINE: rgb(model.EMBER_MINE), COLOUR_BLAST: rgb(model.EMBER_BLAST), TEXT_TOP: model.TEXT_TOP,

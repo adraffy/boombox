@@ -166,7 +166,7 @@ function choose({ mark, count, mine }: Board, near: number[][], lose: boolean) {
   return { cell: mark.findIndex((v, i) => v === COVERED && mine[i] === lose), flag: false };
 }
 function game(seed: number, lose: boolean) {
-  const { near } = shapeOf(MINI), start: Board = { ...model.play(seed, 0, MINI), back: 'none', cursor: 0, state: PLAY, nearOnly: false, blown: 255 };
+  const { near } = shapeOf(MINI), start: Board = { ...model.play(seed, 0, MINI), back: 'none', cursor: 0, state: PLAY, nearOnly: false, blown: 255, noArrows: true };
   const scenes = [still({ ...start, mark: start.mark.map(() => COVERED) }, 42), still(start, 42)];
   let board = start, moves = 0, turns = 0;
   for (; board.state === PLAY && moves < 40; moves++) {

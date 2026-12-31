@@ -6,7 +6,7 @@ import type { Title } from './title.ts';
 import type { Board, Colour } from './model.ts';
 import { COVERED, FLAGGED, HOLE, LEVELS, LOST, NEAR_LEFT, OPENED, PLAY, READY, SHAPES, THEMES, WON, WORLDS, goneFrom, labelOf, poseOf, random, shapeOf, turned, usual } from './model.ts';
 import * as cheer from './cheer.ts';
-import { SPOTS, drawMap } from './map.ts';
+import { SPOTS, drawMap, nextSpot } from './map.ts';
 
 const game = loadGame('boombox'), DIRS = model.DIRS as ('up' | 'down' | 'left' | 'right')[];
 const nameOf = (shape: number) => SHAPES[shape].name, shapeCalled = (name: string) => SHAPES.findIndex((s) => s.name === name), FREE = 255, NOT_SOLVED = 0xffff;
@@ -54,6 +54,7 @@ function playFromMap(gb: GameBoy, where: string, key: Key = 'A') {
   press(gb, key);
   check(!gb.get('map_on') && gb.get('level') === level && gb.get('state') === READY, `${where}: the level did not start`);
 }
+const setBest = (gb: GameBoy, level: number, time: number) => { gb.set('best', time & 255, level * 2); gb.set('best', time >> 8, level * 2 + 1); };
 const bestOf = (gb: GameBoy, level: number) => gb.get('best', level * 2) | (gb.get('best', level * 2 + 1) << 8), timesOf = (gb: GameBoy) => LEVELS.map((_, i) => (bestOf(gb, i) === NOT_SOLVED ? null : bestOf(gb, i)));
 const list = (gb: GameBoy, name: string, n = gb.get('cells')) => Array.from({ length: n }, (_, i) => gb.get(name, i));
 const ROW = { LEVEL: 0, SHAPE: 1, BG: 2, COLOUR: 3, MINES: 4 };
@@ -336,13 +337,14 @@ for (const { shape, name, missing } of FORMS) test(`debug menu: ${name} with not
   check(gb.get('state') === READY && gb.get('shape') === shape, 'START did not deal the same shape again');
 });
 
-test('map: every level starts from it, and START goes back to it', async () => {
+test('map: every level starts from it once the one before is solved, and START goes back to it', async () => {
   const gb = await boot(0);
   for (const [i, level] of LEVELS.entries()) {
     const where = `${labelOf(level)} of world ${level.world + 1}`, now = read(gb);
     check(now.state === READY && now.level === i && now.shape === level.shape && now.theme === level.theme && now.back === level.back && now.seconds === level.time, `${where} is not ready to play`);
     checkScreen(gb, `${where} at the start`);
     gb.shot(`start_${String(i).padStart(2, '0')}_${fileOf(nameOf(level.shape))}`);
+    if (level.number) setBest(gb, i, 40 + i); // a bonus level holds nothing up
     press(gb, 'start');
     checkMap(gb, `${where}, after START`);
     check(gb.get('level') === i, `${where}: the map is not at the level`);
@@ -355,23 +357,25 @@ test('map: every level starts from it, and START goes back to it', async () => {
 
 for (const part of [0, 1]) test(`map: the D-pad goes to the right place from everywhere, with every time and mark (${part + 1})`, async () => {
   const gb = await boot(0), rnd = random(part + 5), slides = new Set<number>();
+  const stand = (i: number) => { gb.set('level', i); gb.set('map_level', i); gb.set('map_x', SPOTS[i].col * 8); gb.set('map_y', SPOTS[i].row * 8); gb.frame(2); };
   for (let round = 0; round < 3; round++) {
-    LEVELS.forEach((l, i) => { const none = round === 1 || rnd() < 0.4, t = none ? NOT_SOLVED : (rnd() * (l.time || 1000)) | 0; gb.set('best', t & 255, i * 2); gb.set('best', t >> 8, i * 2 + 1); });
+    LEVELS.forEach((l, i) => { const none = round === 1 || rnd() < 0.4, t = none ? NOT_SOLVED : (rnd() * (l.time || 1000)) | 0; setBest(gb, i, t); });
+    const best = timesOf(gb);
     press(gb, 'start');
     LEVELS.forEach((_, i) => DIRS.forEach((dir, d) => {
       if ((i * 4 + d + round) % 2 !== part) return;
-      gb.set('level', i); gb.set('map_level', i); gb.set('map_x', SPOTS[i].col * 8); gb.set('map_y', SPOTS[i].row * 8);
-      gb.frame(2);
+      stand(i);
       gb.hold(dir);
       let frames = 0;
       for (; frames < 40 && (frames < 3 || gb.get('busy')); frames++) gb.frame();
       gb.hold();
       settle(gb);
-      const to = SPOTS[i].to[d];
+      const to = nextSpot(i, d, best);
       check(gb.get('level') === to && gb.get('map_level') === to, `${dir} from level ${i} went to ${gb.get('level')}, not ${to}`);
       if (to !== i) { slides.add(frames); checkMap(gb, `${dir} from level ${i}`); }
     }));
     if (!round) gb.shot(`map_${part + 1}`);
+    stand(0); press(gb, 'down'); // the text only changes with a real move
     playFromMap(gb, `round ${round}`, 'A');
   }
   check(Math.max(...slides) < 30, `the cursor took ${Math.max(...slides)} frames`);
@@ -699,7 +703,7 @@ for (const form of FORMS) for (let part = 0, { level, name } = form; part < (DIF
   gb.frame(130);
   check(gb.get16('seconds') === seconds, 'the clock kept going');
   check(bestOf(gb, level) === seconds && gb.get('new_best') === 1, 'the time was not kept');
-  if (level === LEVELS.length - 1) { startNow(gb); watchSlide(gb, level, 'after the last level'); } else press(gb, 'start');
+  if (LEVELS[level + 1]?.world !== LEVELS[level].world) { startNow(gb); watchSlide(gb, level, 'after the last level of a world'); } else press(gb, 'start');
   check(gb.get('state') === READY && gb.get('level') === (level + 1) % LEVELS.length, 'START did not go to the next level');
   checkScreen(gb, 'the next level');
   return `${moves} moves, ${chords} on numbers, ${guesses} guesses`;
@@ -795,7 +799,6 @@ for (const { shape, level, name } of COLOURFUL) for (const part of [1, 2]) test(
     turnBy(gb, DIRS[pick(4)]);
     checkScreen(gb, `${where}, after a turn`);
     press(gb, 'start');
-    if (!LEVELS[level].number) playFromMap(gb, `${where}, the way to the next world`);
     check(gb.get('state') === READY && !gb.get('near_only'), `${where}: the next game did not start with its numbers shown`);
     checkScreen(gb, `${where}, the next game`);
     goToLevel(gb, level); // a bonus level goes on to the next world
@@ -850,7 +853,7 @@ for (let world = 0; world < WORLDS; world++) test(`world ${world + 1}: solving i
   while (gb.get('level') !== mine[0]) press(gb, world > 2 ? 'left' : 'right');
   press(gb, 'A');
   for (const [i, level] of mine.entries()) {
-    const { number, time } = LEVELS[level], where = `level ${labelOf(LEVELS[level])}`, isLast = number && !LEVELS[mine[i + 1]]?.number;
+    const { number, time } = LEVELS[level], where = `level ${labelOf(LEVELS[level])}`, isLast = level === mine.at(-1);
     check(gb.get('level') === level && gb.get('state') === READY && !gb.get('badge_count'), `${where} is not ready`);
     win(gb, where, 41 + i * 13);
     solved.add(level);
@@ -859,13 +862,12 @@ for (let world = 0; world < WORLDS; world++) test(`world ${world + 1}: solving i
     gb.shot(`won_${world + 1}_${number || 'bonus'}`);
     for (const dir of ['left', 'up'] as const) { press(gb, dir); checkScreen(gb, `${where}, solved and turned ${dir}`); }
     check(!!time === !number, 'the clock goes the wrong way');
-    if (!isLast) { if (number) press(gb, 'start'); else { startNow(gb); watchSlide(gb, level, where); } continue; }
+    if (!isLast) { press(gb, 'start'); continue; }
     startNow(gb);
     watchCheer(gb, world, `after_world_${world + 1}`);
     startNow(gb);
     if (world === WORLDS - 1) break;
     watchSlide(gb, level, where);
-    checkScreen(gb, 'the bonus level');
   }
   if (world < WORLDS - 1) { check(gb.get('level') === mine.at(-1)! + 1 && gb.get('state') === READY, 'the next world did not start'); checkScreen(gb, 'the next world'); return; }
   watchCheer(gb, cheer.END, 'the_end');
@@ -881,19 +883,21 @@ for (let world = 0; world < WORLDS; world++) test(`world ${world + 1}: solving i
 test('a world is done once every level is solved, in any order, and doing the last one again shows it again', async () => {
   const gb = await boot(CUBE, 30, true), first = LEVELS.findIndex((l) => l.world === 1);
   menuTo(gb, ROW.MINES); press(gb, 'left'); press(gb, 'A');
-  const bonus = LEVELS.findIndex((l) => l.world === 1 && !l.number), last = bonus - 1;
+  const bonus = LEVELS.findIndex((l) => l.world === 1 && !l.number), last = LEVELS.findLastIndex((l) => l.world === 1);
   const next = (level: number, where: string, isClear: boolean) => {
     goToLevel(gb, level); win(gb, where, 50); startNow(gb);
     for (let k = 0; k < 40 && !gb.get('cheer'); k++) gb.frame();
     check(!!gb.get('cheer') === isClear, `${where}: the screen after a world ${isClear ? 'did not show' : 'showed'}`);
-    if (isClear) { gb.frame(10); startNow(gb); for (let k = 0; !gb.get('map_on'); k++) { check(k < 60, 'the map did not show'); gb.frame(); } playFromMap(gb, where); }
+    if (isClear) { gb.frame(10); startNow(gb); }
+    const from = isClear ? last : level;
+    if (from === last) { for (let k = 0; !gb.get('map_on'); k++) { check(k < 60, `${where}: the map did not show`); gb.frame(); } playFromMap(gb, where); }
     settle(gb);
-    check(gb.get('level') === (isClear ? bonus : level + 1) && gb.get('state') === READY, `${where}: then came level ${gb.get('level')}`);
+    check(gb.get('level') === from + 1 && gb.get('state') === READY, `${where}: then came level ${gb.get('level')}`);
     checkScreen(gb, `after ${where}`);
   };
   next(last, 'the last level first', false);
-  for (let level = first; level < last; level++) if (level !== first + 2) next(level, `level ${level}`, false);
-  next(first + 2, 'one in the middle, which is all of them', true);
+  for (let level = first; level < last; level++) if (level !== first + 2 && level !== bonus) next(level, `level ${level}`, false);
+  next(first + 2, 'one in the middle, which is all but the bonus level', true);
   next(first, 'the first level again', false);
   next(last, 'the last level again', true);
 });
@@ -937,9 +941,8 @@ for (const { level, name } of COLOURFUL.filter(({ level }) => !LEVELS[level].num
   press(gb, 'left');
   checkScreen(gb, 'time up, turned');
   press(gb, 'start');
-  playFromMap(gb, 'after time up');
-  check(gb.get('level') === level + 1 && gb.get('state') === READY, 'START did not go on to the next world');
-  checkScreen(gb, 'the next world');
+  check(gb.get('level') === level + 1 && gb.get('state') === READY, 'START did not go on to the next level');
+  checkScreen(gb, 'the next level');
 });
 
 test('whatever is in memory at the start, the title shows and then the first level is ready, with its numbers shown', async () => {

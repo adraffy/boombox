@@ -36,6 +36,7 @@ static void look_at_cells(void) {
 static void place_sprites(const turn_picture_t *p) {
     OAM_item_t *obj = shadow_OAM, *last = shadow_OAM + MAX_SPRITES;
     uint8_t i, s, y;
+    if (arrow_side != NONE) last -= ARROWS;         /* they stay the same until it stops */
     for (i = 0; i < shown_count && obj != last; i++) {
         s = shown_slot[i];
         y = p->y[s];
@@ -52,7 +53,8 @@ static void place_sprites(const turn_picture_t *p) {
         obj++;
     }
     if (state == STATE_WON) obj = place_badges(obj);
-    for (; obj != last; obj++) obj->y = 0;
+    if (arrow_side != NONE) obj = place_arrows(obj);
+    for (last = shadow_OAM + MAX_SPRITES; obj != last; obj++) obj->y = 0;
 }
 
 /* plan is which of the nine kinds of picture this is. The colours only depend on that. */

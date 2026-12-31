@@ -11,8 +11,8 @@ export const MAP_LINES = 16; // the row of the first line of text
 /* ---- Where levels are ----
  * The first world goes to the right, the next one to the left, and so on. */
 export interface Spot { col: number; row: number; to: number[] } // to: the level that up, down, left and right go to, or this one
-const spots: Spot[] = LEVELS.map(({ world, number }) => {
-  const inWorld = LEVELS.filter((l) => l.world === world && l.number).length, step = number ? number - 1 : inWorld, col = 6 + step * 2;
+const spots: Spot[] = LEVELS.map(({ world }, i) => {
+  const col = 6 + (i - LEVELS.findIndex((l) => l.world === world)) * 2;
   return { col: world % 2 ? 19 - col : col, row: 2 + world * 3, to: [] };
 });
 spots.forEach((s, i) => {
@@ -21,12 +21,19 @@ spots.forEach((s, i) => {
   s.to = [nearest(s.row - 3), nearest(s.row + 3), forward === 2 ? on : back, forward === 3 ? on : back].map((k) => (k < 0 ? i : k));
 });
 export const SPOTS = spots;
+// Where the D-pad goes. It stays put if that level is not open yet. In another world, it goes to the last one before it that is.
+export function nextSpot(level: number, direction: number, best: (number | null)[]): number {
+  let to = spots[level].to[direction];
+  if (LEVELS[to].world !== LEVELS[level].world) while (!model.isOpen(to, best)) to--;
+  return model.isOpen(to, best) ? to : level;
+}
 
 /* ---- What stays ---- */
 const DIM = ['dim', 'mid', 'n1'], MARKED = ['n8', 'star', 'n1']; // the last colour is also the text's, which has the tiles of the game's
 const TRAIL = '........ ........ ........ .##..##. .##..##. ........ ........ ........';
-// What the game puts at a spot: a level not solved and solved, and the same for a bonus level.
-const MARKS = model.BADGES.map(([ink, art]) => [ink, art.split(' ').map((r) => (art.includes('########') ? r : `.${r.slice(0, 7)}`)).join(' ')]);
+// What the game puts at a spot: a level that is not open yet, one that is, and one you have solved. Then the same for a bonus level.
+const indent = (art: string) => art.split(' ').map((r) => `.${r.slice(0, 7)}`).join(' '), [EMPTY, FULL, STAR] = model.BADGES.map(([, art]) => art);
+const MARKS = [['n8', '........ ........ ........ ..###... ..###... ..###...'], ['n1', indent(EMPTY)], ['star', indent(FULL)], ['n8', STAR], ['n1', STAR], ['star', STAR]];
 let still: { bg: string[][]; palettes: string[][] };
 function stillMap() {
   return (still ??= (() => {
@@ -60,7 +67,7 @@ export function linesOf(level: number, best: (number | null)[]): string[] {
 }
 export function drawMap({ level, at: [x, y], wide, best }: MapNow): Colour[] {
   const px = stillMap().bg.map((r) => [...r]);
-  spots.forEach((s, i) => { const [ink, art] = MARKS[(LEVELS[i].number ? 0 : 2) + +(best[i] !== null)]; art.split(' ').forEach((r, v) => [...r].forEach((c, u) => { if (c === '#') px[s.row * 8 + v][s.col * 8 + u] = ink; })); });
+  spots.forEach((s, i) => { const [ink, art] = MARKS[(LEVELS[i].number ? 0 : 3) + (best[i] !== null ? 2 : +model.isOpen(i, best))]; art.split(' ').forEach((r, v) => [...r].forEach((c, u) => { if (c === '#') px[s.row * 8 + v][s.col * 8 + u] = ink; })); });
   linesOf(level, best).forEach((line, k) => [...line].forEach((ch, n) => FONT[ch]?.split(' ').forEach((r, v) => [...r].forEach((c, u) => { if (c === '#') px[(MAP_LINES + k) * 8 + v][(1 + n) * 8 + u + model.letterX(ch)] = k ? 'star' : 'n1'; }))));
   const corners: Sprite[] = cornersOf(wide).map(([dx, dy], k) => ({ x: x + dx, y: y + dy, pixels: CORNER.split(' ').flatMap((r, v) => [...r].flatMap((c, u): Pixel[] => (c === '#' ? [[k & 1 ? 7 - u : u, k & 2 ? 7 - v : v, 'n1']] : []))) }));
   for (const s of corners) for (const [u, v, c] of s.pixels) if (px[s.y + v]?.[s.x + u] !== undefined) px[s.y + v][s.x + u] = c;

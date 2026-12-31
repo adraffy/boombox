@@ -79,7 +79,5 @@ void draw_bottom(void) BANKED {
             put_tiles(to, clear_tiles, CLEAR_WIDTH);
         }
     }
-    if (level == FREE || (state == STATE_LOST && !limit)) bottom_text(14, "START");
-    else if (!limit) bottom_text(14, "NEXT>");
-    else put_text(put_number(put_text(BOTTOM_LINE + 11, "WORLD "), levels[level].world + 2, 1), ">");
+    bottom_text(14, level == FREE || (state == STATE_LOST && !limit) ? "START" : "NEXT>");
 }
