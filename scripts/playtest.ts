@@ -78,13 +78,17 @@ function checkScreen(gb: GameBoy, where: string) {
     if (gb.get16('seconds') === before) break;
   }
   comparePixels(gb, model.flatten(model.draw(read(gb))), gb.pixels(), where);
+  check(gb.get('line_done') >= model.H, `${where}: the screen had got to line ${gb.get('line_done')} before everything was sent`);
 }
 function comparePixels(gb: GameBoy, want: Colour[], got: Buffer, where: string) {
   let wrong = 0, first = '';
-  want.forEach((c, i) => {
-    const have = [got[i * 4], got[i * 4 + 1], got[i * 4 + 2]].join();
-    if (have !== tint(c) && !wrong++) first = `${i % 160},${(i / 160) | 0} is ${have}, not ${tint(c)}`;
-  });
+  const tints = new Map<Colour, number>(); // most pixels share a few colours, so each is only worked out once
+  for (let i = 0; i < want.length; i++) {
+    const c = want[i];
+    let as = tints.get(c);
+    if (as === undefined) { const [r, g, b] = tint(c).split(',').map(Number); tints.set(c, (as = (r & 255) | ((g & 255) << 8) | ((b & 255) << 16))); }
+    if (as !== (got[i * 4] | (got[i * 4 + 1] << 8) | (got[i * 4 + 2] << 16)) && !wrong++) first = `${i % 160},${(i / 160) | 0} is ${[...got.subarray(i * 4, i * 4 + 3)]}, not ${tint(c)}`;
+  }
   if (wrong) { gb.shot('wrong'); throw new Error(`${where}: ${wrong} pixels are wrong, first ${first}`); }
 }
 

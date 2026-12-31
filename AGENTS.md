@@ -9,9 +9,9 @@ Boombox is minesweeper on the outside of shapes made of blocks, for the Game Boy
 ```sh
 tools/setup.sh                                # once: downloads GBDK 4.6.0 (Mac or Linux)
 make                                          # builds build/boombox.gbc
-make test                                     # every test, in an emulator (about 2 minutes)
+make test                                     # every test, in an emulator (about a minute and a half)
 make check                                    # checks the types. Building doesn't
-TEST_ONLY=0 bun scripts/playtest.ts           # one test, by its place in the list
+TEST_ONLY=0 bun scripts/playtest.ts           # one test, by its place in the list. TEST_TIMES=1 says how long each takes
 bun scripts/still.ts 1046 18 16 0,2 stairs    # draws a board without running the game
 ```
 
@@ -63,7 +63,8 @@ tools/player/         the emulator, and a page to play in a browser. Not ours: s
 - Backgrounds are in `BACKDROPS`: up to four tiles and a rule for where they go. They use the colours of the top of the shape, so they change when it turns.
 - `LEVELS` puts the shapes in worlds, each with a theme (its colours) and a background. A level with number 0 is a bonus: it has a `time` to count down from, and you get one go at it. `convert.ts` makes a `theme_t` for each theme, and the game copies the one it needs to `theme`.
 - The map has a row for each world. Every level can be played from the start. It borrows the video memory of the turning pictures, so the game's tiles stay, and it is drawn on the hidden screen like a level. `SPOTS` in `map.ts` says where each level is and where the D-pad goes from there.
-- `WORLD` is above the level's name only until the first press. The user thought it could be noisy during a game.
+- `WORLD` is above the level's name only until the first press. The user thought it could be noisy during a game. It takes turns in the same tiles with the small `HIDDEN`, which only shows during one.
+- The flags left and the clock are in the corners, a pixel lower than other text so that they don't touch the edge. Most of their digits are others turned over, so they need only three tiles more: see `HIGH_DIGITS` in `model.ts` before changing the font.
 - Best times (`best`) are only in memory, so they go when the console is turned off. Leaving the debug menu clears them too.
 - After a win every cell looks covered again, so the colours come back, and the mines are stars. The squares and star at the top (`badges`) are the levels of the world. A new best time makes the text gold.
 - When the last unsolved level of a world is solved, `show_cheer` shows its times. It uses all of video memory, so `load_tiles` puts the game's back. The fireworks are a film of sprites that `cheer.ts` makes.
@@ -76,11 +77,12 @@ tools/player/         the emulator, and a page to play in a browser. Not ours: s
 ## Limits to watch
 
 - Each 8x8 square has four colours, from one of eight background palettes. All eight are used. `convert.ts` stops if a square doesn't fit one.
-- Tiles are full. The squares round a shape, where the background meets it, take turns in the last 20 places: each pose sends its own when the shape stops there. `convert.ts` stops with "too many tiles" and says how many each part needs. Stars and dots need the fewest.
+- Tiles are full. The squares round a shape, where the background meets it, take turns in the last 17 places, and any of the four for a background's own tiles that it doesn't use: each pose sends its own when the shape stops there. `convert.ts` stops with "too many tiles" and says how many each part needs. Stars and dots need the fewest.
 - The tiles of the rays, and of text that only a lost game shows (`LOST_ONLY`), go over some that a lost game never shows: lit cells, and dots for hidden numbers. The next game puts them back, with one dark frame. `convert.ts` finds those tiles and says how much room there is.
 - 40 sprites, and only ten on a line. Whatever matters most goes first.
 - There are two places for code: the first 16 KB, which is always there, and bank 1 (`#pragma bank 1`), which goes away while another bank is swapped in. Code in bank 1 can call the first, but not anything there that swaps banks, except through `far.c`. The first is the fuller of the two, so put new code in bank 1 if you can. `make` says how much room each has.
 - The cartridge has 128 banks, and five are left. The user wants room kept for sound. `convert.ts` says how many it fills, and there are two more for code. Nearly all of it is turning pictures: about 40 KB for each way a shape can look. `SLIVER` in `model.ts` trades how good they look for space.
 - A drawing may take two frames at most, and a turn 15. The tests check both.
+- Everything that changes the screen has to be sent before its first line is drawn, or a real console may ignore it. `line_done` is where the screen had got to, and the tests check it. A loss has the most to send, with little time to spare.
 - Sprites, map and colours have to change in the same frame. Use `release_sprites()`, not `vsync()`, when new sprites are waiting.
 - The tests find variables by name, so ones they read can't be `static`.

@@ -1,4 +1,4 @@
-; After a loss, gives the lines of text a colour of their own. main.c explains.
+; Colours. change_text gives the lines of text one of their own after a loss: main.c explains.
         .module text_asm
 
         .globl _text_colours
@@ -34,4 +34,23 @@ _change_text::
         ldh     (c), a
         ld      a, d
         ldh     (c), a
+        ret
+
+; void send_palettes(uint8_t port, const palette_color_t *from)
+; Sends all eight palettes at once: port is 0x68 for the background's, or 0x6A for the sprites'. It never waits, so only call it between
+; frames. set_bkg_palette checks before every byte, which takes four times as long, and a loss has no time to spare.
+_send_palettes::
+        ld      c, a
+        ld      a, #0x80
+        ldh     (c), a
+        inc     c
+        ld      l, e
+        ld      h, d
+        ld      b, #8
+3$:     .rept   8
+        ld      a, (hl+)
+        ldh     (c), a
+        .endm
+        dec     b
+        jr      nz, 3$
         ret

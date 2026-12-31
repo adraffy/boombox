@@ -2,7 +2,7 @@
 
 Minesweeper on the outside of a box you can turn, for the Game Boy Color.
 
-![Nine screens from the game: cubes and other shapes, holes, a loss, a win and the end of a world](images/screens.png)
+![Nine screens from the game: cubes and other shapes, holes, a loss, a win and the map](images/screens.png)
 
 ## Install
 

@@ -66,14 +66,17 @@ const textTile = (square: string[][], isLost = false) => {
   return tile;
 };
 for (const [ch, picture] of Object.entries(FONT))
-  fontIndex[ch.charCodeAt(0) - 32] = textTile(letters(picture, 1).map((r) => r.map((c) => (c === '#' ? 'n1' : D))), model.LOST_ONLY.includes(ch));
-const iconFlag = tileFor(letters(model.PICTURES.flag, 1).map((r) => r.map((c) => (c === 'o' ? 'Cl' : c === '#' ? 'n3' : D))));
+  fontIndex[ch.charCodeAt(0) - 32] = textTile(letters(picture, model.letterX(ch)).map((r) => r.map((c) => (c === '#' ? 'n1' : D))), model.LOST_ONLY.includes(ch));
+// The digits in the corners are a pixel lower. tileFor finds the ones that are others turned over.
+const lower = (rows: string[]) => letters(['', ...rows].join(' '), 1), highDigits = model.HIGH_DIGITS.map((rows) => tileFor(lower(rows).map((r) => r.map((c) => (c === '#' ? 'n1' : D)))));
+const iconFlag = tileFor(lower(model.HIGH_FLAG).map((r) => r.map((c) => (c === 'o' ? 'Cl' : c === '#' ? 'n3' : D))));
 // The small words, which start part way into a square.
-const smallWord = (word: string[], isLost = false) => {
-  const { x: left, y: top } = model.HIDDEN_AT;
-  return Array.from({ length: Math.ceil((left + word[0].length) / 8) }, (_, t) => textTile(Array.from({ length: 8 }, (_, y) => Array.from({ length: 8 }, (_, x) => (word[y - top]?.[t * 8 + x - left] === '#' ? 'n1' : D))), isLost));
-};
-const hidden = smallWord(model.HIDDEN), clear = smallWord(model.CLEAR, true);
+const smallSquares = (word: string[], { x: left, y: top } = model.HIDDEN_AT) =>
+  Array.from({ length: Math.ceil((left + word[0].length) / 8) }, (_, t) => Array.from({ length: 8 }, (_, y) => Array.from({ length: 8 }, (_, x) => (word[y - top]?.[t * 8 + x - left] === '#' ? 'n1' : D))));
+const hidden = smallSquares(model.HIDDEN).map((square) => textTile(square)), clear = smallSquares(model.CLEAR).map((square) => textTile(square, true));
+// WORLD is only there before a game and HIDDEN only during one, so they take turns in the same tiles.
+const worldTiles = smallSquares(model.WORLD, model.WORLD_AT).map((square) => bytes(square.map((r) => r.map((c) => BG_PALETTES[0].indexOf(c)))));
+if (worldTiles.length !== hidden.length || hidden.some((t, i) => t !== hidden[0] + i)) throw new Error('WORLD does not fit in the tiles of HIDDEN');
 const backFirst = tiles.length; // room for the tiles of a level's background, which change with the level
 for (let i = 0; i < model.BACK_TILES; i++) tiles.push(Array(16).fill(0));
 const textTiles = tiles.length; // these go at 128 and up, where a turning picture leaves them alone
@@ -209,21 +212,23 @@ const place = (tile: number) => (tile < textTiles ? 128 + tile : tile - textTile
 const isMore = (tile: number) => tile >= leaningFirst, more = tiles.slice(leaningFirst);
 console.log(`boombox: ${textTiles} text tiles, ${shapeTiles} for the shapes, ${sprites.length} + ${leaning.length} + ${blastTiles.length} for sprites, ${more.length} in the spare place`);
 const RIM_FIRST = MORE_FIRST + more.length;
+// The squares round a shape go in the last tiles there. Any more go at the end of the background's own, if it has some to spare.
+const rimRoom = (back: string) => 128 - RIM_FIRST + model.BACK_TILES - model.BACKDROPS[back].tiles.length;
 // The debug menu can put any background behind any shape, as long as there is room for it. This says which, as a bit for each.
 const backsOf = different.map((s) => {
-  const rims = s.poses.map((p) => poseRims[poses.indexOf(p)]), fits = model.BACK_NAMES.map((name, b) => LEVELS.some((l) => shapes[l.shape] === s && l.back === name) || rims.every((r) => r[b]!.tiles.length <= 128 - RIM_FIRST));
+  const rims = s.poses.map((p) => poseRims[poses.indexOf(p)]), fits = model.BACK_NAMES.map((name, b) => LEVELS.some((l) => shapes[l.shape] === s && l.back === name) || rims.every((r) => r[b]!.tiles.length <= rimRoom(name)));
   for (const r of rims) fits.forEach((fit, b) => { if (!fit) r[b] = null; });
   return fits.reduce((n, fit, b) => n | (+fit << b), 0);
 });
-const RIM_TILES = Math.max(...poseRims.flat().map((r) => r?.tiles.length || 0));
+const RIM_TILES = Math.max(...poseRims.flat().map((r) => r?.tiles.length || 0)), rimsFit = poseRims.every((rims) => rims.every((r, b) => !r || r.tiles.length <= rimRoom(model.BACK_NAMES[b])));
 console.log(`boombox: backgrounds that fit each shape: ${backsOf.map((n) => n.toString(2).padStart(model.BACK_NAMES.length, '0')).join(' ')}`);
-console.log(`boombox: up to ${RIM_TILES} for the squares round a shape, and room for ${128 - RIM_FIRST}`);
+console.log(`boombox: up to ${RIM_TILES} for the squares round a shape, and room for ${128 - RIM_FIRST} and up to ${model.BACK_TILES - 1} more`);
 // The squares where the rays meet the shape go in the usual place for those, and any that do not fit go after the rays.
 const RIM_ROOM = 128 - RIM_FIRST, RAY_FIRST = 128 + textTiles, LOST_FIRST = RAY_FIRST + rayArt.length, RIM_MORE_FIRST = LOST_FIRST + lostTiles.length, RAY_RIM_TILES = Math.max(...poseRays.map((r) => r.tiles.length));
 const RAY_ROOM = Math.min(spare.length, leaningFirst - RAY_FIRST), RAYS_IN_ALL = rayArt.length + lostTiles.length + Math.max(0, RAY_RIM_TILES - RIM_ROOM);
 console.log(`boombox: after a loss, ${rayArt.length} for the rays, ${lostTiles.length} for text and up to ${RAY_RIM_TILES} where they meet the shape: ${RAYS_IN_ALL}, and room for ${RAY_ROOM}`);
 if (RAYS_IN_ALL > RAY_ROOM) throw new Error('too many tiles for the rays');
-if (RIM_FIRST + RIM_TILES > 128 || blastTiles.length > 128 - FIRST_PART || sprites.length > SECOND_TILE) throw new Error('too many tiles');
+if (!rimsFit || blastTiles.length > 128 - FIRST_PART || sprites.length > SECOND_TILE) throw new Error('too many tiles');
 const placed = Array.from({ length: 256 }, () => Array(16).fill(0));
 tiles.forEach((t, i) => { if (!isMore(i)) placed[place(i)] = t; });
 leaning.forEach((t, i) => { placed[leaningFirst + i] = t; });
@@ -302,7 +307,7 @@ const poseAt = poses.map((pose, p) => {
       ...word(to.put(kind)),
       ...placedPictures.slice(p * 3 * TURN_STEPS, (p + 1) * 3 * TURN_STEPS).flatMap((t) => [t.bank, t.count, ...word(t.squares), ...word(t.x), ...word(t.y)]),
       ...poseRims[p].flatMap((r) => (r ? [r.squares.length, r.tiles.length,
-        ...word(to.put(r.squares.flatMap((q) => (q.own !== undefined ? [RIM_FIRST + q.own, q.attr | 8, ...word(MAP_TILES + q.at)] : [place(q.tile!), q.attr | (isMore(q.tile) ? 8 : 0), ...word(MAP_TILES + q.at)])))),
+        ...word(to.put(r.squares.flatMap((q) => (q.own !== undefined ? [...(q.own < RIM_ROOM ? [RIM_FIRST + q.own, q.attr | 8] : [place(backFirst) + model.BACK_TILES + q.own - r.tiles.length, q.attr]), ...word(MAP_TILES + q.at)] : [place(q.tile!), q.attr | (isMore(q.tile) ? 8 : 0), ...word(MAP_TILES + q.at)])))),
         ...word(to.put(r.tiles.flat()))] : [0, 0, 0, 0, 0, 0])),
       poseRays[p].squares.length, poseRays[p].tiles.length,
       ...word(to.put(poseRays[p].squares.flatMap((q) => [...rayRim(q), ...word(MAP_TILES + q.at)]))), ...word(to.put(poseRays[p].tiles.flat())),
@@ -336,7 +341,7 @@ const backs = model.BACK_NAMES.map((name) => {
   if (art.length > model.BACK_TILES) throw new Error(`the background ${name} has too many tiles`);
   return [rows(2, 18), none(16), rows(0, 2), none(2), fill(art.map((t) => bytes(t.split(' ').map((r) => [...r].map(inkNumber)))), model.BACK_TILES, Array(16).fill(0)).flat()].map((data) => backBank.put(data));
 });
-const rayPlaces = rayMap.map((t) => RAY_FIRST + (rayNumber.get(t.tile) ?? 0)), rayColours = rayMap.map((t) => t.attr), rayTilesAt = backBank.put([...rayArt, ...lostTiles].flat(), 16);
+const rayPlaces = rayMap.map((t) => RAY_FIRST + (rayNumber.get(t.tile) ?? 0)), rayColours = rayMap.map((t) => t.attr), rayTilesAt = backBank.put([...rayArt, ...lostTiles].flat(), 16), smallTilesAt = backBank.put([...hidden.map((t) => tiles[t]), ...worldTiles].flat(), 16);
 backs.push([...[rayPlaces.slice(64), rayColours.slice(64), rayPlaces.slice(0, 64), rayColours.slice(0, 64)].map((data) => backBank.put(data)), 0]); // these tiles are sent in another way
 const nearAt = different.map((s) => { const data = s.near.flatMap((n) => fill(n, NEAR, 255)); const to = first.bytes.length + data.length > BANK_BYTES ? bank! : first; return { bank: to.number, at: to.put(data) }; });
 
@@ -363,6 +368,8 @@ const cheers = cheer.cheerData({ store, bytes, rgb, firstSpark: SPARK_TILE }), m
 const arrays: [type: string, name: string, data: (number | string)[]][] = [], put = (name: string, data: (number | string)[], type = 'uint8_t') => arrays.push([type, name, data]);
 put('font_index', fontIndex.map((t, i) => (model.LOST_ONLY.includes(String.fromCharCode(i + 32)) ? LOST_FIRST + t : place(t))));
 put('hidden_tiles', hidden.map(place));
+put('high_tiles', highDigits.map((t) => place(t.tile)));
+put('high_colours', highDigits.map((t) => t.attr)); // and which way up they are
 put('clear_tiles', clear.map((t) => LOST_FIRST + t));
 put('cursor_x', cursorAt.map((p) => p[0]), 'int8_t');
 put('cursor_y', cursorAt.map((p) => p[1]), 'int8_t');
@@ -404,7 +411,7 @@ const farArrays: typeof arrays = [['far_t', 'title_scenes', places(titles.film)]
 const defines = { TILE_BLANK: place(0), SPRITE_TILE_COUNT: sprites.length, BLAST_TILE_COUNT: blastTiles.length, MORE_FIRST, MORE_TILE_COUNT: more.length + 1, TILE_BANK: first.number,
   CELLS, NEAR, NEAR_LEFT: model.NEAR_LEFT, SHAPE_COUNT: SHAPES.length, PICTURE_COUNT: PICTURE_NAMES.length, LOOK_PICTURE: BASES.length - 1,
   PIC_FLAG: PIC('flag'), PIC_MINE: PIC('mine'), PIC_CROSS: PIC('cross'), PIC_DOT: PIC('dot'), PIC_BOOM: PIC('boom'), PIC_BLAST: PIC('blast'),
-  HIDDEN_COL: model.HIDDEN_AT.col, HIDDEN_WIDTH: hidden.length, CLEAR_WIDTH: clear.length, SPRITE_WHITE_POLE: whitePole, SPRITE_CURSOR: cursorFirst, BACK_FIRST: place(backFirst), BACK_TILES: model.BACK_TILES, BACK_COUNT: model.BACK_NAMES.length, RIM_FIRST, ICON_FLAG: place(iconFlag.tile), ICON_FLAG_ATTR: iconFlag.attr,
+  HIDDEN_COL: model.HIDDEN_AT.col, HIDDEN_WIDTH: hidden.length, HIDDEN_FIRST: place(hidden[0]), WORLD_COL: model.WORLD_AT.col, CLEAR_WIDTH: clear.length, SPRITE_WHITE_POLE: whitePole, SPRITE_CURSOR: cursorFirst, BACK_FIRST: place(backFirst), BACK_TILES: model.BACK_TILES, BACK_COUNT: model.BACK_NAMES.length, RIM_FIRST, ICON_FLAG: place(iconFlag.tile), ICON_FLAG_ATTR: iconFlag.attr,
   TURN_STEPS, TURN_COLOURS: model.TURN_PALETTES.length * 4, FIRST_PART, SECOND_TILE, ICON_TILE, ICONS: model.ICONS.length, BADGE_TILE, OTHER_TILES: 128 - ICON_TILE, LEVELS: LEVELS.length, WORLDS: model.WORLDS, THEMES: THEMES.length, MOST_BADGES: IN_WORLD + 1, IN_WORLD, MAP_FIRST, MARK_FIRST, MAP_TILE_COUNT: map.count,
   THEME_BANK: themesAt.bank, THEME_TURNS: plans.length * 3 * 6 * 2, FIRE_STEPS: cheer.FIRE_STEPS, FIRE_FRAMES: cheer.FIRE_FRAMES, FIRE_EVERY: cheer.FIRE_EVERY, FIRE_BYTES: cheer.SPARKS_AT_ONCE * 4, TOTAL_ROW: cheer.TOTAL_ROW, TOTAL_COL: cheer.TOTAL_COL,
   COLOUR_ONE: rgb(model.colourOf('n1')), COLOUR_RED: rgb(model.colourOf('n3')), COLOUR_WHITE: rgb(model.colourOf('white')),
@@ -428,6 +435,7 @@ ${Object.entries(defines).map(([k, v]) => `#define ${k} ${v}`).join('\n')}
 #define more_tiles ((const uint8_t *)${moreTilesAt})
 #define burst_tiles ((const uint8_t *)${burst.at})      /* in BACK_BANK, and so are the next one and the backdrops */
 #define ray_tiles ((const uint8_t *)${rayTilesAt})
+#define small_tiles ((const uint8_t *)${smallTilesAt})         /* those of HIDDEN, and then of WORLD */
 #define themes ((const theme_t *)${themesAt.at})         /* in THEME_BANK, and so is the next one */
 #define turn_shades ((const uint16_t *)${turnColoursAt.at})
 /* convert.ts writes these byte by byte, so change it too. */

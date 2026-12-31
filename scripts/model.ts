@@ -165,7 +165,7 @@ export const spriteInk = (picture: Picture, theme: number) => (!THEMES[theme].mo
 
 export const FONT: Record<string, string> = { // 5 wide, 7 high
   0: '.###. #...# #..## #.#.# ##..# #...# .###.', 1: '..#.. .##.. ..#.. ..#.. ..#.. ..#.. .###.',
-  2: '.###. #...# ....# ..##. .#... #.... #####', 3: '.###. #...# ....# ..##. ....# #...# .###.',
+  2: '.###. #...# ....# .###. #.... #.... #####', 3: '.###. #...# ....# ..##. ....# #...# .###.',
   4: '...#. ..##. .#.#. #..#. ##### ...#. ...#.', 5: '##### #.... ####. ....# ....# #...# .###.',
   6: '.###. #.... ####. #...# #...# #...# .###.', 7: '##### ....# ...#. ..#.. ..#.. ..#.. ..#..',
   8: '.###. #...# #...# .###. #...# #...# .###.', 9: '.###. #...# #...# .#### ....# ....# .###.',
@@ -570,26 +570,39 @@ function writeBack(bg: string[][], back: string, isFree: (tx: number, ty: number
   for (let ty = 0; ty < H / 8; ty++) for (let tx = 0; tx < W / 8; tx++) if (isFree(tx, ty)) [...backArt(back, tx, ty)].forEach((c, i) => { bg[ty * 8 + (i >> 3)][tx * 8 + (i & 7)] = inks[c]; });
 }
 export const hasCells = (pose: Pose, tx: number, ty: number) => pose.map.slice(ty * 8, ty * 8 + 8).some((row) => row.slice(tx * 8, tx * 8 + 8).some((c) => c && c.p && c.q));
-function writeSmall(bg: string[][], word: string[], col: number) {
-  for (let t = 0; t * 8 < HIDDEN_AT.x + word[0].length; t++) clearSquare(bg, col + t, 17);
-  word.forEach((row, v) => [...row].forEach((c, u) => { if (c === '#') bg[17 * 8 + HIDDEN_AT.y + v][col * 8 + HIDDEN_AT.x + u] = 'n1'; }));
+function writeSmall(bg: string[][], word: string[], col: number, { x, y, row = 17 }: { x: number; y: number; row?: number } = HIDDEN_AT) {
+  for (let t = 0; t * 8 < x + word[0].length; t++) clearSquare(bg, col + t, row);
+  word.forEach((line, v) => [...line].forEach((c, u) => { if (c === '#') bg[row * 8 + y + v][col * 8 + x + u] = 'n1'; }));
 }
+// Where a letter starts in its square. 6 and 9 are a pixel further right, so that each is the other one turned over: see HIGH_DIGITS.
+export const letterX = (ch: string) => (ch === '6' || ch === '9' ? 2 : 1);
 function writeText(bg: string[][], s: string | number, col: number, row: number) {
   [...String(s)].forEach((ch, k) => {
     clearSquare(bg, col + k, row);
-    FONT[ch]?.split(' ').forEach((r, y) => [...r].forEach((c, x) => { if (c === '#') bg[row * 8 + y][(col + k) * 8 + x + 1] = 'n1'; }));
+    FONT[ch]?.split(' ').forEach((r, y) => [...r].forEach((c, x) => { if (c === '#') bg[row * 8 + y][(col + k) * 8 + x + letterX(ch)] = 'n1'; }));
   });
+}
+/* The flags left and the clock are in the corners, a pixel lower than other text so that they don't touch the edge of the screen.
+ * There is hardly any room for more tiles, so most of these digits are others turned over, which moves them down as well: 2 and 5
+ * are each other upside down, and so are 6 and 9 if they are also mirrored. Only 1, 4 and 7 need tiles of their own. */
+const over = (ch: string) => FONT[ch].split(' ').reverse(), mirrored = (rows: string[]) => rows.map((r) => [...r].reverse().join(''));
+export const HIGH_DIGITS: string[][] = [over('0'), FONT[1].split(' '), over('5'), over('3'), FONT[4].split(' '), over('2'), mirrored(over('9')), FONT[7].split(' '), over('8'), mirrored(over('6'))];
+export const HIGH_FLAG = 'o##s... o####s. o#####s o####ss o##sss. oss.... oooos..'.split(' ');
+// WORLD is in small letters, above the level's name.
+export const WORLD = ['#...#..##..###..#....###.', '#...#.#..#.#..#.#....#..#', '#.#.#.#..#.###..#....#..#', '#.#.#.#..#.#.#..#....#..#', '.#.#...##..#..#.####.###.'], WORLD_AT = { col: 8, row: 0, x: 1, y: 1 };
+function writeHigh(bg: string[][], s: string | number, col: number) {
+  [...String(s)].forEach((ch, k) => { clearSquare(bg, col + k, 0); HIGH_DIGITS[+ch].forEach((r, y) => [...r].forEach((c, x) => { if (c === '#') bg[1 + y][(col + k) * 8 + x + 1] = 'n1'; })); });
 }
 function writeTop(bg: string[][], board: Board, flag = 'n3') {
   const { mark, seconds } = board;
-  clearSquare(bg, 1, 1);
-  PICTURES.flag.split(' ').forEach((r, y) => [...r].forEach((c, x) => { if (c === 'o' || c === '#') bg[8 + y][9 + x] = c === 'o' ? 'Cl' : flag; }));
-  writeText(bg, minesOf(board) - mark.filter((m) => m === FLAGGED).length, 2, 1);
-  writeText(bg, pad(seconds), 16, 1);
+  clearSquare(bg, 0, 0);
+  HIGH_FLAG.forEach((r, y) => [...r].forEach((c, x) => { if (c === 'o' || c === '#') bg[1 + y][1 + x] = c === 'o' ? 'Cl' : flag; }));
+  writeHigh(bg, minesOf(board) - mark.filter((m) => m === FLAGGED).length, 1);
+  writeHigh(bg, pad(seconds), 17);
   const level = levelOf(board), label = level && labelOf(level);
   if (label && board.state !== WON) writeText(bg, label, label.length < 5 ? 8 : 7, 1);
   else if (label) for (let i = 0; i < 8; i++) clearSquare(bg, 6 + i, 1); // for the badges
-  if (level?.number && board.state === READY) writeText(bg, 'WORLD', 7, 0); // only until you start, since it is a lot to have above the shape
+  if (level?.number && board.state === READY) writeSmall(bg, WORLD, WORLD_AT.col, WORLD_AT); // only until you start, since it is a lot to have above the shape
 }
 export const badgeSprites = (badges: number[]): Sprite[] => badges.map((n, i) => ({ x: W / 2 - badges.length * 4 + i * 8, y: 8, pixels: BADGES[n][1].split(' ').flatMap((r, y) => [...r].flatMap((c, x): Pixel[] => (c === '#' ? [[x, y, BADGES[n][0]]] : []))) }));
 const pad = (n: number) => String(n).padStart(3, '0');

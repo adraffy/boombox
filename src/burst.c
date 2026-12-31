@@ -150,8 +150,8 @@ void draw_burst(uint8_t n) {
     send(VBK_TILES, screen + 64, MAP_TILES, MAP_SIZE / 16);
     send(VBK_ATTRIBUTES, screen + 64, MAP_ATTRS, MAP_SIZE / 16);
     LCDC_REG ^= LCDCF_BG9C00;
-    set_bkg_palette(0, 8, burst_palettes);
-    set_sprite_palette(0, 8, sprite_now);
+    send_palettes(BACKGROUND_COLOURS, burst_palettes);
+    send_palettes(SPRITE_COLOURS, sprite_now);
     burst = n;
     read_keys();
     if (went_off) sfx_blast();

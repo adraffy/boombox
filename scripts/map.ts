@@ -61,7 +61,7 @@ export function linesOf(level: number, best: (number | null)[]): string[] {
 export function drawMap({ level, at: [x, y], wide, best }: MapNow): Colour[] {
   const px = stillMap().bg.map((r) => [...r]);
   spots.forEach((s, i) => { const [ink, art] = MARKS[(LEVELS[i].number ? 0 : 2) + +(best[i] !== null)]; art.split(' ').forEach((r, v) => [...r].forEach((c, u) => { if (c === '#') px[s.row * 8 + v][s.col * 8 + u] = ink; })); });
-  linesOf(level, best).forEach((line, k) => [...line].forEach((ch, n) => FONT[ch]?.split(' ').forEach((r, v) => [...r].forEach((c, u) => { if (c === '#') px[(MAP_LINES + k) * 8 + v][(1 + n) * 8 + u + 1] = k ? 'star' : 'n1'; }))));
+  linesOf(level, best).forEach((line, k) => [...line].forEach((ch, n) => FONT[ch]?.split(' ').forEach((r, v) => [...r].forEach((c, u) => { if (c === '#') px[(MAP_LINES + k) * 8 + v][(1 + n) * 8 + u + model.letterX(ch)] = k ? 'star' : 'n1'; }))));
   const corners: Sprite[] = cornersOf(wide).map(([dx, dy], k) => ({ x: x + dx, y: y + dy, pixels: CORNER.split(' ').flatMap((r, v) => [...r].flatMap((c, u): Pixel[] => (c === '#' ? [[k & 1 ? 7 - u : u, k & 2 ? 7 - v : v, 'n1']] : []))) }));
   for (const s of corners) for (const [u, v, c] of s.pixels) if (px[s.y + v]?.[s.x + u] !== undefined) px[s.y + v][s.x + u] = c;
   const colours: Record<string, Colour> = {};

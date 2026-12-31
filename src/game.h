@@ -64,6 +64,8 @@ void make_sprite_colours(void);
 /* Copies blocks of 16 bytes to video memory. It has to start as soon as vsync returns, and there is time for about 110. */
 void send(uint8_t bank, uint8_t *to, const uint8_t *from, uint8_t blocks);
 void read_keys(void);
+void send_palettes(uint8_t port, const palette_color_t *from);     /* text_asm.s. All eight. Only between frames */
+enum { BACKGROUND_COLOURS = 0x68, SPRITE_COLOURS = 0x6A };
 uint8_t direction_now(void);        /* up 0, down 1, left 2, right 3, or NONE. It repeats while one is held */
 void release_sprites(void);         /* lets the new sprites appear, and returns just as they do */
 

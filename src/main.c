@@ -84,10 +84,6 @@ static void set_pose(uint8_t number) {
 
 /* ---- Text ---- */
 
-static void put_tile(uint8_t x, uint8_t y, uint8_t tile) {
-    set_tiles(x, y, 1, 1, screen, &tile);
-}
-
 /* The bottom line of the screen is sent along with the shape. Text goes over what is there, so it is kept, and put back first. */
 static uint8_t bottom_tiles[20], bottom_attrs[20];
 
@@ -100,7 +96,7 @@ static uint8_t back_shown = NONE;         /* the level's one whose tiles are in 
 static uint8_t rays_ready;                /* whether the tiles of the rays are there too */
 static uint8_t top_on[2];                 /* what rows 0 and 1 of each screen have: the background, plus TOP_WON or TOP_READY, or NONE */
 enum { TOP_READY = 64, TOP_WON = 128 };
-static uint8_t back_gap;                  /* its tile where the second digit of the mines left goes */
+static uint8_t back_gap, back_gap_colour; /* its tile where the second digit of the mines left goes, and the colours */
 
 static void set_back(uint8_t number) {
     back = number;
@@ -113,29 +109,28 @@ void fill_back(uint8_t *attrs) {
     memcpy(attrs, backdrop.colours, MAP_SIZE);
 }
 
-/* The background, the flag, and the level's name, with WORLD above it until you start. After a win there is room for the badges in
+/* The background, the flag, and the level's name, with WORLD in small letters above it until you start. After a win there is room for the badges in
  * place of the name. */
 static void fill_top(void) {
     uint8_t old = CURRENT_BANK, attrs[40], tiles[40], i, x;
     const char *s = label;
     SWITCH_ROM(BACK_BANK);
-    back_gap = backdrop.top[32 + 3];
+    back_gap = backdrop.top[2];
+    back_gap_colour = backdrop.top_colours[2];
     memcpy(tiles, backdrop.top, 20);
     memcpy(tiles + 20, backdrop.top + 32, 20);
     memcpy(attrs, backdrop.top_colours, 20);
     memcpy(attrs + 20, backdrop.top_colours + 32, 20);
-    tiles[20 + 1] = ICON_FLAG;
-    attrs[20 + 1] = ICON_FLAG_ATTR;
-    attrs[20 + 2] = attrs[20 + 16] = attrs[20 + 17] = attrs[20 + 18] = 0;
-    if (mines - flags > 9) attrs[20 + 3] = 0;           /* the flags cannot change after a loss, and only the rays have colours */
+    tiles[0] = ICON_FLAG;
+    attrs[0] = ICON_FLAG_ATTR;
     x = s[4] ? 20 + 7 : 20 + 8;
     if (*s && state == STATE_WON) {
         s = "        ";
         x = 20 + 6;
     } else if (*s && state == STATE_READY && !limit) {
-        for (i = 0; i < 5; i++) {
-            tiles[7 + i] = font_index[(uint8_t)("WORLD"[i] - ' ')];
-            attrs[7 + i] = 0;
+        for (i = 0; i < HIDDEN_WIDTH; i++) {
+            tiles[WORLD_COL + i] = hidden_tiles[i];     /* they take turns there: see send_small */
+            attrs[WORLD_COL + i] = 0;
         }
     }
     for (; *s; s++, x++) {
@@ -149,12 +144,28 @@ static void fill_top(void) {
     SWITCH_ROM(old);
 }
 
+/* The digits in the corners are a pixel lower than others, and most are another one turned over, which is up to their colours. */
+static uint8_t high[3], high_attrs[3];
+
+static void set_high(uint8_t i, uint8_t digit) {
+    high[i] = high_tiles[digit];
+    high_attrs[i] = high_colours[digit];
+}
+
+static void put_high(uint8_t x, uint8_t n) {
+    VBK_REG = VBK_ATTRIBUTES;
+    set_tiles(x, 0, n, 1, screen, high_attrs);
+    VBK_REG = VBK_TILES;
+    set_tiles(x, 0, n, 1, screen, high);
+}
+
 static void draw_seconds(void) {
     uint16_t n = seconds;
-    put_tile(18, 1, font_index['0' - ' ' + (uint8_t)(n % 10)]);
+    set_high(2, (uint8_t)(n % 10));
     n /= 10;
-    put_tile(17, 1, font_index['0' - ' ' + (uint8_t)(n % 10)]);
-    put_tile(16, 1, font_index['0' - ' ' + (uint8_t)(n / 10)]);
+    set_high(1, (uint8_t)(n % 10));
+    set_high(0, (uint8_t)(n / 10));
+    put_high(17, 3);
 }
 
 /* The mines left and the clock. */
@@ -164,8 +175,14 @@ void draw_top(void) {
         fill_top();
         top_on[which] = top;
     }
-    put_tile(2, 1, font_index['0' - ' ' + (tens ? tens : left)]);
-    put_tile(3, 1, tens ? font_index['0' - ' ' + left % 10] : back_gap);
+    set_high(0, tens ? tens : left);
+    if (tens) {
+        set_high(1, left % 10);
+    } else {
+        high[1] = back_gap;
+        high_attrs[1] = back_gap_colour;
+    }
+    put_high(1, 2);
     draw_seconds();
 }
 
@@ -243,7 +260,7 @@ static void make_colours(uint8_t level) {
 }
 
 static void send_colours(void) {
-    set_bkg_palette(0, 8, colours);
+    send_palettes(BACKGROUND_COLOURS, colours);
     text_colours[0] = colours[3];
     text_colours[1] = colours[7];
 }
@@ -434,13 +451,37 @@ static void clear_map(void) {
     memcpy(bottom_attrs, BOTTOM_LINE + TO_ATTRS, sizeof(bottom_attrs));
 }
 
-void send(uint8_t bank, uint8_t *to, const uint8_t *from, uint8_t blocks) {
+static void set_copy(uint8_t bank, uint8_t *to, const uint8_t *from) {
     VBK_REG = bank;
     HDMA1_REG = (uint16_t)from >> 8;
     HDMA2_REG = (uint8_t)(uint16_t)from;
     HDMA3_REG = (uint16_t)to >> 8;
     HDMA4_REG = (uint8_t)(uint16_t)to;
+}
+
+void send(uint8_t bank, uint8_t *to, const uint8_t *from, uint8_t blocks) {
+    set_copy(bank, to, from);
     HDMA5_REG = blocks - 1;             /* the processor stops until this is done */
+    VBK_REG = VBK_TILES;
+}
+
+/* There is not always time between frames for everything that a new picture needs. The hidden screen's squares can go early, since they
+ * are not on show: this starts that, and 16 bytes go at the end of each line. Nothing else can go to video memory until it is done, or
+ * until finish_attrs, between frames, which sends what is left of the colours. */
+static void start_copy(uint8_t bank, const uint8_t *from) {
+    set_copy(bank, screen + 64, from);
+    HDMA5_REG = 128 | (MAP_SIZE / 16 - 1);
+}
+#define COPYING (HDMA5_REG != 255)
+
+static void finish_attrs(void) {
+    uint8_t left = HDMA5_REG;               /* one less than there are, or 255 for none */
+    uint16_t done;
+    if (left != 255) {
+        HDMA5_REG = 0;                      /* stops it */
+        done = MAP_SIZE - ((uint16_t)++left << 4);
+        send(VBK_ATTRIBUTES, screen + 64 + done, MAP_ATTRS + done, left);
+    }
     VBK_REG = VBK_TILES;
 }
 
@@ -473,9 +514,24 @@ static void swap_tiles(void) {
     read_keys();
 }
 
+/* HIDDEN is only there during a game and WORLD only before one, so they take turns in the same tiles. */
+static uint8_t small_shown;       /* 0 for HIDDEN, or 1 */
+
+static void send_small(void) {
+    uint8_t want = state == STATE_READY;
+    if (want == small_shown) return;
+    small_shown = want;
+    SWITCH_ROM(BACK_BANK);
+    send(VBK_TILES, TILE_AT(HIDDEN_FIRST), want ? small_tiles + HIDDEN_WIDTH * 16 : small_tiles, HIDDEN_WIDTH);
+    SWITCH_ROM(pose_bank);
+}
+
+/* The line that the screen had got to when the last drawing was all sent. The playtest checks that none was being drawn yet. */
+uint8_t line_done;
+
 /* Draws everything on the hidden map, then swaps maps, sprites and colours together. */
 static void show(void) {
-    uint8_t began = (uint8_t)sys_time, wanted = state == STATE_LOST && !exploding ? BACK_RAYS : level_back, new_tiles, look;
+    uint8_t began = (uint8_t)sys_time, wanted = state == STATE_LOST && !exploding ? BACK_RAYS : level_back, new_tiles, no_hurry, look;
     DISABLE_OAM_DMA;              /* keep the old sprites on show until the new picture is ready */
     if (back != wanted) {
         set_back(wanted);
@@ -511,16 +567,25 @@ static void show(void) {
         back_shown = back;
     }
     if (rays_ready ? state != STATE_LOST : back == BACK_RAYS) swap_tiles();
+    no_hurry = new_tiles || (state != STATE_PLAY && look != look_shown);    /* these have the most to send */
+    if (no_hurry) {
+        start_copy(VBK_TILES, MAP_TILES);
+        while (COPYING) ;
+    }
+    start_copy(VBK_ATTRIBUTES, MAP_ATTRS);
+    if (no_hurry) while (COPYING) ;
     release_sprites();
-    send(VBK_TILES, screen + 64, MAP_TILES, MAP_SIZE / 16);
-    send(VBK_ATTRIBUTES, screen + 64, MAP_ATTRS, MAP_SIZE / 16);
+    finish_attrs();
+    if (!no_hurry) send(VBK_TILES, screen + 64, MAP_TILES, MAP_SIZE / 16);
     if (new_tiles) send(VBK_TILES, TILE_AT(BACK_FIRST), BACK_WAITING, BACK_TILES);
-    if (rim_waiting > RIM_ROOM) {           /* only the rays have this many */
-        send(VBK_TILES, TILE_AT(RIM_MORE_FIRST), RIM_WAITING + RIM_ROOM * 16, rim_waiting - RIM_ROOM);
+    if (rim_waiting > RIM_ROOM) {           /* the rest go after the rays, or in the last of the background's own */
+        rim_waiting -= RIM_ROOM;
+        send(VBK_TILES, back == BACK_RAYS ? TILE_AT(RIM_MORE_FIRST) : TILE_AT(BACK_FIRST + BACK_TILES - rim_waiting), RIM_WAITING + RIM_ROOM * 16, rim_waiting);
         rim_waiting = RIM_ROOM;
     }
     if (rim_waiting) send(1, (uint8_t *)(0x9000 + RIM_FIRST * 16), RIM_WAITING, rim_waiting);
     rim_waiting = 0;
+    send_small();
     LCDC_REG = (LCDC_REG ^ LCDCF_BG9C00) | LCDCF_OBJON;
     send_colours();
     if (back == BACK_RAYS || new_best) {
@@ -529,7 +594,9 @@ static void show(void) {
     } else {
         set_interrupts(VBL_IFLAG);
     }
-    if (look != look_shown) set_sprite_palette(0, 8, sprite_now);
+    if (look != look_shown) send_palettes(SPRITE_COLOURS, sprite_now);
+    line_done = LY_REG;
+    if (!line_done && (STAT_REG & 3) == 1) line_done = 153;     /* the last line before the first one says 0 */
     look_shown = look;
     burst = 0;
     read_keys();
@@ -680,6 +747,7 @@ uint8_t direction_now(void) {
 /* The title and the screen after a world use all of video memory. The screen is dark while this puts the game's tiles back. */
 static void load_tiles(void) {
     back_shown = NONE;
+    small_shown = 0;
     SWITCH_ROM(TILE_BANK);
     set_bkg_data(0, 128, bg_tiles);
     set_bkg_data(128, 128, bg_tiles + 128 * 16);

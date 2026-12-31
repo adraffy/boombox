@@ -1,7 +1,7 @@
 // Runs a ROM in the binjgb emulator, for automated playtests.
 import { readFileSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
 import { deflateSync, crc32 } from 'node:zlib';
-import { execFile } from 'node:child_process';
+import { fork } from 'node:child_process';
 import { cpus } from 'node:os';
 
 export type Key = 'up' | 'down' | 'left' | 'right' | 'start' | 'select' | 'A' | 'B';
@@ -88,32 +88,45 @@ export function png(rgba: Buffer, w: number, h: number, scale: number) {
 }
 
 /* ---- Tiny test runner ----
- * Each test runs in its own process, several at a time. Tests must not depend
- * on each other. The results print in order. */
+ * A few processes run the tests, one after another in each, since starting one takes a while. Every test starts a console of its own,
+ * and they must not depend on each other. The results print in order.
+ * TEST_ONLY=5 runs one, by its place in the list. TEST_JOBS is how many run at a time. TEST_TIMES=1 says how long each took. */
 const tests: { name: string; run: () => Promise<string | void> }[] = [];
 export const test = (name: string, run: () => Promise<string | void>) => { tests.push({ name, run }); };
 export function check(ok: unknown, message: string): asserts ok { if (!ok) throw new Error(message); }
 
+type Result = { ok: boolean; text: string; ms: number };
+async function runOne(i: number): Promise<Result> {
+  const { name, run } = tests[i], began = Date.now();
+  try { const note = await run(); return { ok: true, text: `ok    ${name}${note ? `: ${note}` : ''}`, ms: Date.now() - began }; }
+  catch (err) { return { ok: false, text: `FAIL  ${name}: ${(err as Error).message}`, ms: Date.now() - began }; }
+}
+
 export async function finish() {
-  if (ONLY !== undefined) {
-    const { name, run } = tests[+ONLY];
-    try { const note = await run(); console.log(`ok    ${name}${note ? `: ${note}` : ''}`); process.exit(0); }
-    catch (err) { console.log(`FAIL  ${name}: ${(err as Error).message}`); process.exit(1); }
-  }
-  const results: string[] = [], took: number[] = [], started = Date.now();
-  let next = 0, failed = 0;
+  if (ONLY === 'worker') { process.on('message', async (i: number) => process.send!(await runOne(i))); return; }
+  if (ONLY !== undefined) { const { ok, text } = await runOne(+ONLY); console.log(text); process.exit(ok ? 0 : 1); }
+  const results: Result[] = [], started = Date.now(), jobs = +(process.env.TEST_JOBS || Math.max(1, Math.floor(cpus().length / 2)));
+  let next = 0;
+  // Gives a new process one test at a time until there are none left. If it stops, that test failed, and another process goes on.
   const worker = async () => {
     while (next < tests.length) {
-      const i = next++, began = Date.now();
-      results[i] = await new Promise<string>((done) => execFile(process.execPath, [process.argv[1]],
-        { env: { ...process.env, TEST_ONLY: String(i) } }, (err, out, problems) => { if (err) failed++; done(out || problems); }));
-      took[i] = Date.now() - began;
+      const child = fork(process.argv[1], [], { env: { ...process.env, TEST_ONLY: 'worker' } });
+      let isUp = true;
+      while (isUp && next < tests.length) {
+        const i = next++;
+        results[i] = await new Promise<Result>((done) => {
+          const stopped = (code: number | null) => { isUp = false; done({ ok: false, text: `FAIL  ${tests[i].name}: the process stopped (${code})`, ms: 0 }); };
+          child.once('exit', stopped);
+          child.once('message', (result) => { child.off('exit', stopped); done(result as Result); });
+          child.send(i);
+        });
+      }
+      child.kill();
     }
   };
-  await Promise.all(Array.from({ length: Math.max(1, Math.floor(cpus().length / 2)) }, worker));
-  process.stdout.write(results.join(''));
-  console.log(`the slowest: ${took.map((ms, i) => ({ ms, i })).sort((a, b) => b.ms - a.ms).slice(0, 5).map(({ ms, i }) => `${(ms / 1000).toFixed(0)}s for ${tests[i].name}`).join('; ')}`);
-  if (process.env.TEST_TIMES) took.forEach((ms, i) => console.log(`${ms} ${tests[i].name}`));
-  console.log(`${tests.length - failed} of ${tests.length} passed in ${((Date.now() - started) / 1000).toFixed(1)}s`);
-  process.exit(failed ? 1 : 0);
+  await Promise.all(Array.from({ length: jobs }, worker));
+  const passed = results.filter((r) => r.ok).length;
+  for (const { text, ms } of results) console.log(process.env.TEST_TIMES ? `${text} [${ms} ms]` : text);
+  console.log(`${passed} of ${tests.length} passed in ${((Date.now() - started) / 1000).toFixed(1)}s`);
+  process.exit(passed === tests.length ? 0 : 1);
 }
