@@ -81,11 +81,47 @@ static void put_tile(uint8_t x, uint8_t y, uint8_t tile) {
     set_tiles(x, y, 1, 1, screen, &tile);
 }
 
-/* The bottom line of the screen is sent along with the shape. */
+/* The bottom line of the screen is sent along with the shape. Text goes over what is there, so it is kept, and put back first. */
 #define BOTTOM_LINE (MAP_TILES + 15 * 32)
+#define TO_ATTRS 0x200                    /* from a place in MAP_TILES to the one in MAP_ATTRS */
+static uint8_t bottom_tiles[20], bottom_attrs[20];
+
+static uint8_t *bottom_tile(uint8_t *to, uint8_t tile) {
+    to[TO_ATTRS] = 0;
+    *to++ = tile;
+    return to;
+}
+
+static uint8_t *bottom_tiles_of(uint8_t *to, const uint8_t *tiles, uint8_t n) {
+    while (n--) to = bottom_tile(to, *tiles++);
+    return to;
+}
+
 static void bottom_text(uint8_t x, const char *s) {
     uint8_t *to = BOTTOM_LINE + x;
-    while (*s) *to++ = font_index[(uint8_t)(*s++ - ' ')];
+    for (; *s && *s != ' '; s++) to = bottom_tile(to, font_index[(uint8_t)(*s - ' ')]);
+}
+
+/* ---- The background ----
+ * Each level has one: a few tiles, and a map that says where they go. The shape's squares are put over it. */
+static const backdrop_t *back;
+static const backdrop_t *back_shown;      /* the one whose tiles are in video memory */
+static const backdrop_t *back_on[2];      /* the one that rows 0 and 1 of each screen have */
+static uint8_t back_gap;                  /* its tile where the second digit of the mines left goes */
+
+void fill_back(void) {
+    SWITCH_ROM(TILE_BANK);
+    memcpy(MAP_TILES, back->map, MAP_SIZE);
+}
+
+static void fill_top(void) {
+    uint8_t old = CURRENT_BANK;
+    SWITCH_ROM(TILE_BANK);
+    back_gap = back->top[32 + 3];
+    set_tiles(0, 0, 20, 1, screen, back->top);
+    set_tiles(0, 1, 1, 1, screen, back->top + 32);
+    set_tiles(2, 1, 18, 1, screen, back->top + 34);
+    SWITCH_ROM(old);
 }
 
 static void draw_seconds(void) {
@@ -98,9 +134,13 @@ static void draw_seconds(void) {
 
 /* The mines left and the clock. */
 void draw_top(void) {
-    uint8_t left = mines - flags;
+    uint8_t left = mines - flags, which = screen == (uint8_t *)0x9C00;
+    if (back_on[which] != back) {
+        fill_top();
+        back_on[which] = back;
+    }
     put_tile(2, 1, font_index['0' - ' ' + (left > 9 ? 1 : left)]);
-    put_tile(3, 1, left > 9 ? font_index['0' - ' ' + left - 10] : TILE_BLANK);
+    put_tile(3, 1, left > 9 ? font_index['0' - ' ' + left - 10] : back_gap);
     draw_seconds();
 }
 
@@ -110,14 +150,16 @@ static void draw_bottom(void) {
     uint8_t *to = BOTTOM_LINE + 1, percent;
     if (state >= STATE_WON) {
         bottom_text(14, "START");
-        bottom_text(1, state == STATE_WON ? "SOLVED " : "       ");
-        if (state == STATE_WON) return;
+        if (state == STATE_WON) {
+            bottom_text(1, "SOLVED");
+            return;
+        }
         percent = (uint16_t)(uint8_t)(safe_total - safe_left) * 100 / safe_total;
         if (percent > 99) percent = 99;
-        if (percent > 9) *to++ = font_index['0' - ' ' + percent / 10];
-        *to++ = font_index['0' - ' ' + percent % 10];
-        *to++ = font_index['%' - ' '];
-        memcpy(to, clear_tiles, CLEAR_WIDTH);
+        if (percent > 9) to = bottom_tile(to, font_index['0' - ' ' + percent / 10]);
+        to = bottom_tile(to, font_index['0' - ' ' + percent % 10]);
+        to = bottom_tile(to, font_index['%' - ' ']);
+        bottom_tiles_of(to, clear_tiles, CLEAR_WIDTH);
         return;
     }
     if (state == STATE_READY) {
@@ -125,12 +167,10 @@ static void draw_bottom(void) {
         bottom_text(14, "START");
         return;
     }
-    bottom_text(14, "     ");
-    bottom_text(1, "       ");
     if (behind) {
-        bottom_text(1, "+");
-        BOTTOM_LINE[2] = font_index['0' - ' ' + behind];
-        memcpy(BOTTOM_LINE + HIDDEN_COL, hidden_tiles, HIDDEN_WIDTH);
+        to = bottom_tile(to, font_index['+' - ' ']);
+        bottom_tile(to, font_index['0' - ' ' + behind]);
+        bottom_tiles_of(BOTTOM_LINE + HIDDEN_COL, hidden_tiles, HIDDEN_WIDTH);
     }
 }
 
@@ -302,9 +342,13 @@ static void look_at_slots(void) {
                     obj->y = ys[s];
                     obj->x = xs[s];
                     obj->prop = sprite_palette[picture - 1];
-                    if (kind >= 2 && picture <= 9) picture += (kind == 2 ? SPRITE_LEANING : SPRITE_LEANING + 9);
-                    else if (kind == 3 && picture == PIC_FLAG) picture = SPRITE_WHITE_POLE + 1;
-                    obj->tile = picture - 1;
+                    if (kind >= 2 && picture <= 9) {
+                        if (kind == 3) picture += 9;
+                        obj->prop |= leaning_bank[picture - 1];
+                        obj->tile = leaning_tile[picture - 1];
+                    } else {
+                        obj->tile = kind == 3 && picture == PIC_FLAG ? SPRITE_WHITE_POLE : picture - 1;
+                    }
                     obj++;
                 } else {
                     look = LOOK_PICTURE + picture;
@@ -320,10 +364,22 @@ static void look_at_slots(void) {
 
 void build_map(const square_t *squares, uint8_t n);      /* draw_asm.s */
 
-/* The squares of one pose are not all those of the next, and a turn draws over the map. */
+/* The squares of one pose are not all those of the next, and a turn draws over the map. This puts back what never changes:
+ * the background and the squares round the shape. */
 static void clear_map(void) {
-    memset(MAP_TILES, TILE_BLANK, MAP_SIZE);
+    const rim_t *r;
+    uint8_t n;
+    uint8_t *to;
+    fill_back();
+    SWITCH_ROM(pose_bank);
     memset(MAP_ATTRS, 0, MAP_SIZE);
+    for (r = pose->rim, n = pose->rim_count; n; n--, r++) {
+        to = r->to;
+        *to = r->tile;
+        to[TO_ATTRS] = r->colours;
+    }
+    memcpy(bottom_tiles, BOTTOM_LINE, sizeof(bottom_tiles));
+    memcpy(bottom_attrs, BOTTOM_LINE + TO_ATTRS, sizeof(bottom_attrs));
 }
 
 void send(uint8_t bank, uint8_t *to, const uint8_t *from, uint8_t blocks) {
@@ -352,6 +408,8 @@ static void show(void) {
     uint8_t began = (uint8_t)sys_time;
     DISABLE_OAM_DMA;              /* keep the old sprites on show until the new picture is ready */
     look_at_slots();
+    memcpy(BOTTOM_LINE, bottom_tiles, sizeof(bottom_tiles));
+    memcpy(BOTTOM_LINE + TO_ATTRS, bottom_attrs, sizeof(bottom_attrs));
     build_map(pose->squares, pose->square_count);
     tint_now = state == STATE_WON ? TINT_WON : state != STATE_LOST ? TINT_NONE : exploding ? TINT_RED : TINT_GREY;
     make_colours();
@@ -359,13 +417,20 @@ static void show(void) {
     screen = hidden_screen();
     draw_top();
     draw_bottom();
+    if (back != back_shown) {
+        SWITCH_ROM(TILE_BANK);
+        memcpy(TURN_TILES, back->tiles, BACK_TILES * 16);     /* nothing is turning, so there is room here */
+        SWITCH_ROM(pose_bank);
+    }
     release_sprites();
     send(VBK_TILES, screen + 64, MAP_TILES, MAP_SIZE / 16);
     send(VBK_ATTRIBUTES, screen + 64, MAP_ATTRS, MAP_SIZE / 16);
+    if (back != back_shown) send(VBK_TILES, (uint8_t *)(0x8000 + BACK_FIRST * 16), TURN_TILES, BACK_TILES);
     LCDC_REG ^= LCDCF_BG9C00;
     set_bkg_palette(0, 8, colours);
     if (tint_now != tint_shown) set_sprite_palette(0, 8, sprite_now);
     tint_shown = tint_now;
+    back_shown = back;
     read_keys();
     frames_to_draw = (uint8_t)sys_time - began;
 }
@@ -524,6 +589,7 @@ static void new_game(void) {
     uint8_t i;
     cells = it->cells;
     mines = it->mines;
+    back = backdrops + it->back;
     SWITCH_ROM(it->near_bank);
     memcpy(near, it->near, (uint16_t)cells * NEAR);
     set_pose(0);
@@ -617,6 +683,10 @@ static void turn(uint8_t which) {
         change_view(which);
     }
     clear_map();
+    /* Start drawing on a new frame, so there is time for it. This also keeps the last picture of the turn on show for
+     * long enough: small shapes are drawn so quickly that it would only flash by. */
+    vsync();
+    read_keys();
 }
 
 static void move(uint8_t direction) {

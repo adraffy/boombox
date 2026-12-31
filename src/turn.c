@@ -77,8 +77,8 @@ void play_turn(uint8_t which) {
         plan = (which >> 1) * TURN_STEPS + ((which & 1) ? TURN_STEPS - 1 - step : step);
         SWITCH_ROM(pose_bank);
         memcpy(&p, &pose->pictures[plan], sizeof(p));
+        fill_back();
         SWITCH_ROM(p.bank);
-        memset(MAP_TILES, TILE_BLANK, MAP_SIZE);
         memset(TURN_ATTRS, 0, MAP_SIZE);
         next_square = p.squares;
         next_attr = TURN_ATTRS;
@@ -106,7 +106,5 @@ void play_turn(uint8_t which) {
         set_bkg_palette(0, TURN_COLOURS / 4, turn_colours);
         read_keys();
     }
-    vsync();        /* small shapes are drawn so quickly that the last picture would only flash by */
-    read_keys();
     SWITCH_ROM(pose_bank);
 }

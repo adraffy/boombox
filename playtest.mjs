@@ -139,7 +139,7 @@ for (const { shape, name, mines, holes, missing } of LEVELS) test(`${name}: the 
     if (gb.get('mark', gb.get('view', gb.get('cursor'))) === HOLE) goTo(gb, read(gb).mark.indexOf(COVERED));
     press(gb, 'A');
     const { state, view, cursor, mark, mine, count } = read(gb), first = view[cursor], there = (j) => mark[j] !== HOLE;
-    check(state === PLAY, 'the game did not start');
+    check(state === PLAY || (state === WON && !gb.get('safe_left')), 'the game did not start'); // a small shape can open up all at once
     check(mine.filter(Boolean).length === mines, 'the number of mines is wrong');
     check(mark.filter((m) => m === HOLE).length === missing && goneFrom(shape).every((c) => mark[c] === HOLE) && !mine.some((m, c) => m && !there(c)), 'the holes are wrong');
     check(near.every((n, c) => !there(c) || n.filter(there).length >= NEAR_LEFT), 'a cell has too few neighbours');

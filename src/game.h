@@ -30,6 +30,7 @@ extern uint8_t open_here;           /* set by picture_in: whether that cell is o
 uint8_t picture_in(uint8_t id, uint8_t is_close);  /* the picture a cell shows, or 0 */
 uint8_t *hidden_screen(void);
 void draw_top(void);
+void fill_back(void);               /* fills the map with the level's background. It swaps in another bank */
 void tint(palette_color_t *c, uint8_t n);          /* changes colours to suit how the game ended, if it has */
 /* Copies blocks of 16 bytes to video memory. It has to start as soon as vsync returns, and there is time for about 110. */
 void send(uint8_t bank, uint8_t *to, const uint8_t *from, uint8_t blocks);
