@@ -82,17 +82,19 @@ export const SPRITE_PALETTES = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => (n === 1 ? [D
  * way with each picture, and it stays like that. After a win the background goes green. */
 export const RED_BACK = [9, 1, 4], EMBER_BACK = [3, 0, 1], WON_BACK = [1, 8, 5], EMBER_MINE = [31, 20, 6], EMBER_BLAST = [31, 9, 1];
 export const GLOWS = 4; // the embers dim and brighten: 0 is the brightest
+export const EMBER_TEXT = [[31, 28, 8], [31, 22, 5], [31, 16, 3], [31, 9, 2]]; // and so does the text, but not the 1s on the shape
+export const TEXT_TOP = 16, TEXT_BOTTOM = 136; // the text is above the first line and from the second one down. No number on a shape is
 export const HEATS = 4; // how many steps it takes to get there
 export const ember = (light: number, glow: number): Colour => [Math.max(0, Math.min(31, light + 6 - glow)), Math.max(0, ((light * 6) >> 4) - 1 - (glow >> 1)), light >> 3];
 const isColour = (a: Colour, b: Colour) => a.every((v, i) => v === b[i]);
-export function tinted(colour: Colour, look: Look, glow = 0, heat = HEATS): Colour {
+export function tinted(colour: Colour, look: Look, glow = 0, heat = HEATS, isText = false): Colour {
   if (!look || (look === 'won' && !isColour(colour, INK.D))) return colour;
   if (look === 'won') return WON_BACK;
   if (look === 'red') heat = 0;
   const isBack = isColour(colour, INK.D), isMine = isColour(colour, INK.n3), isBlast = isColour(colour, INK.n8); // the explosion borrows the colour of the 8, so an 8 changes with it
   const from = isBack ? RED_BACK : isBlast ? INK.n3 : colour;
   if (!heat || isColour(colour, INK.white) || isColour(colour, INK.yellow)) return from;
-  const to = isBack ? EMBER_BACK : isMine ? EMBER_MINE : isBlast ? EMBER_BLAST : ember((colour[0] * 5 + colour[1] * 9 + colour[2] * 2) >> 4, glow);
+  const to = isText ? EMBER_TEXT[glow] : isBack ? EMBER_BACK : isMine ? EMBER_MINE : isBlast ? EMBER_BLAST : ember((colour[0] * 5 + colour[1] * 9 + colour[2] * 2) >> 4, glow);
   return from.map((v, i) => (v * (HEATS - heat) + to[i] * heat) >> 2);
 }
 
@@ -799,10 +801,11 @@ export function drawTurn(board: Board, turn: number, step: number): Shot {
 
 // The colour of every pixel, as [r, g, b] from 0 to 31.
 export function flatten({ bg, sprites, faces, names, look, glow, heat }: Omit<Shot, 'dropped'>): Colour[] {
-  const px = bg.map((r) => [...r]);
+  const px = bg.map((r, y) => r.map((c) => (c === 'n1' && (y < TEXT_TOP || y >= TEXT_BOTTOM) ? 'text' : c)));
   for (const s of [...sprites].reverse()) for (const [x, y, c] of s.pixels) if (px[s.y + y] && s.x + x >= 0 && s.x + x < W) px[s.y + y][s.x + x] = c;
   const colours: Record<string, Colour> = {};
-  return px.flat().map((c) => (colours[c] ||= tinted(names?.[c] || colourOf(c, faces), look, /^[CR]/.test(c) ? glow : 0, heat))); // only the shape and the rays dim
+  // Only the shape, the rays and the text dim.
+  return px.flat().map((c) => (colours[c] ||= tinted(names?.[c === 'text' ? 'n1' : c] || colourOf(c === 'text' ? 'n1' : c, faces), look, /^([CR]|text)/.test(c) ? glow : 0, heat, c === 'text')));
 }
 
 /* ---- A part-played board, for pictures and tests ----

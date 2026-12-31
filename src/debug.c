@@ -49,7 +49,7 @@ void debug_level(void) {
 }
 
 void draw_menu(void) {
-    static const char *const labels[] = { "SHAPE", "BACK", "COLOUR", "MINES" }, *const kinds[] = { "NORMAL", "ALL", "ONE" };
+    static const char *const labels[] = { "SHAPE", "BG", "COLOUR", "MINES" }, *const kinds[] = { "NORMAL", "ALL", "ONE" };
     char number[3];
     const char *value = number;
     uint8_t n = debug_way + 1;

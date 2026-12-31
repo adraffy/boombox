@@ -20,6 +20,7 @@ typedef struct { uint8_t next_line; palette_color_t moving, white; } band_t;    
 band_t bands[3];
 uint8_t band;                           /* how far into bands the next one is */
 void change_band(void);
+void change_text(void);
 
 #define SCENE ((scene_t *)near)         /* no game is being played, so there is room */
 #define TITLE_TILES ((uint8_t *)0x8800)
@@ -182,6 +183,8 @@ uint8_t show_title(void) {
     busy = 1;                           /* until the game is ready */
     vsync();
     set_interrupts(VBL_IFLAG);
+    remove_LCD(change_band);
+    add_LCD(change_text);               /* for later: see main.c */
     LCDC_REG &= ~LCDCF_OBJON;
     set_bkg_palette(0, 8, dark);
     pressed = released = 0;

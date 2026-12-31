@@ -22,7 +22,7 @@ async function boot(shape = CUBE, wait = 30, debug = false) {
 const list = (gb: GameBoy, name: string, n = gb.get('cells')) => Array.from({ length: n }, (_, i) => gb.get(name, i));
 const menuLine = (gb: GameBoy): [string, string] => {
   const row = gb.get('menu_row');
-  return [['SHAPE', SHAPES[gb.get('shape')].name], ['BACK', model.BACK_NAMES[gb.get('level_back')].toUpperCase()], ['COLOUR', String(gb.get('debug_way') + 1).padStart(2, '0')], ['MINES', ['NORMAL', 'ALL', 'ONE'][gb.get('debug_mines')]]][row] as [string, string];
+  return [['SHAPE', SHAPES[gb.get('shape')].name], ['BG', model.BACK_NAMES[gb.get('level_back')].toUpperCase()], ['COLOUR', String(gb.get('debug_way') + 1).padStart(2, '0')], ['MINES', ['NORMAL', 'ALL', 'ONE'][gb.get('debug_mines')]]][row] as [string, string];
 };
 const read = (gb: GameBoy): Board => ({ shape: gb.get('shape'), mines: gb.get('mines'), back: model.BACK_NAMES[gb.get('level_back')], menu: gb.get('menu') ? menuLine(gb) : undefined, pose: gb.get('pose_number'), facing: list(gb, 'facing', 6), state: gb.get('state'), cursor: gb.get('cursor'), seconds: gb.get16('seconds'), nearOnly: !!gb.get('near_only'), exploding: !!gb.get('exploding'), blink: !!gb.get('blink'), burst: gb.get('burst'), glow: gb.get('glow'), blown: gb.get('blown'),
   view: list(gb, 'view'), mark: list(gb, 'mark'), mine: list(gb, 'mine').map(Boolean), count: list(gb, 'count') });

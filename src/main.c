@@ -41,6 +41,7 @@ uint8_t exploding;                /* when you have just hit a mine, until the bu
 uint8_t blink;                    /* when the mines are white for a moment, before the burst */
 uint8_t glow, heat = HEATS;       /* see game.h */
 uint8_t glow_left = GLOW_FRAMES;  /* until the next step */
+static uint8_t glow_step;
 uint8_t near[CELLS * NEAR];       /* the cells that touch each cell, then NONE */
 uint8_t pose_number, pose_bank;
 const pose_t *pose;
@@ -212,6 +213,10 @@ void draw_bottom(void) {
 static uint8_t close[CELLS];                          /* the cursor's cell and the ones next to it */
 static palette_color_t colours[32];
 
+/* The text and the 1s on top of the shape are both colour 3 of palette 0. After a loss the text glows and the 1s don't, so
+ * change_text (text_asm.s) swaps that colour as the screen is drawn. */
+palette_color_t text_colours[2];                     /* the text's, then the 1s' */
+
 /* How the colours change when a game is over. The same sums are in tinted, in model.ts. */
 enum { TINT_NONE, TINT_LOST, TINT_WON };
 static uint8_t tint_now;
@@ -234,6 +239,7 @@ void tint(palette_color_t *c, uint8_t n, uint8_t level) {
         }
         to = 0;
         if (from == COLOUR_BACK) { from = BACK_RED; to = BACK_EMBER; }
+        else if (from == COLOUR_TEXT) { from = COLOUR_ONE; to = ember_text[level]; }
         else if (from == COLOUR_RED) to = COLOUR_MINE;
         else if (from == COLOUR_EIGHT) { from = COLOUR_RED; to = COLOUR_BLAST; }
         else if (from == COLOUR_WHITE || from == COLOUR_YELLOW) continue;
@@ -251,7 +257,7 @@ void tint(palette_color_t *c, uint8_t n, uint8_t level) {
 /* The colours are changed before they are shared out, since there are far fewer of them then. */
 static void make_colours(uint8_t level) {
     uint8_t side, face;
-    palette_color_t named[8], *covered = named, *open = named + 3, back, one;
+    palette_color_t named[9], *covered = named, *open = named + 3, back, one;
     palette_color_t *c = colours;
     for (side = 0; side < 3; side++) {
         face = facing[side];
@@ -259,11 +265,12 @@ static void make_colours(uint8_t level) {
         open[side] = open_colour[face * 3 + side];
     }
     named[6] = COLOUR_BACK;
-    named[7] = COLOUR_ONE;
-    tint(named, 6, level);
-    tint(named + 6, 2, 0);
+    named[7] = COLOUR_TEXT;
+    named[8] = COLOUR_ONE;
+    tint(named, 8, level);
+    tint(named + 8, 1, 0);
     back = named[6];
-    one = named[7];
+    one = named[8];
     for (side = 0; side < 3; side++) {
         *c++ = back; *c++ = covered[side]; *c++ = open[side]; *c++ = one;
     }
@@ -273,6 +280,13 @@ static void make_colours(uint8_t level) {
     }
     *c++ = back; *c++ = covered[1]; *c++ = open[1]; *c = COLOUR_RED;
     tint(c, 1, 0);
+    colours[3] = named[7];
+}
+
+static void send_colours(void) {
+    set_bkg_palette(0, 8, colours);
+    text_colours[0] = colours[3];
+    text_colours[1] = colours[7];
 }
 
 void make_sprite_colours(void) {
@@ -452,6 +466,7 @@ void release_sprites(void) {
 static void swap_tiles(void) {
     static const palette_color_t dark[32];
     vsync();
+    set_interrupts(VBL_IFLAG);
     LCDC_REG &= ~LCDCF_OBJON;
     rays_ready = !rays_ready;
     SWITCH_ROM(rays_ready ? BACK_BANK : TILE_BANK);
@@ -503,7 +518,11 @@ static void show(void) {
     if (rim_waiting) send(1, (uint8_t *)(0x9000 + RIM_FIRST * 16), RIM_WAITING, rim_waiting);
     rim_waiting = 0;
     LCDC_REG = (LCDC_REG ^ LCDCF_BG9C00) | LCDCF_OBJON;
-    set_bkg_palette(0, 8, colours);
+    send_colours();
+    if (back == BACK_RAYS) {
+        LYC_REG = TEXT_TOP - 1;
+        set_interrupts(VBL_IFLAG | LCD_IFLAG);
+    }
     if (look != look_shown) set_sprite_palette(0, 8, sprite_now);
     look_shown = look;
     burst = 0;
@@ -511,17 +530,16 @@ static void show(void) {
     frames_to_draw = (uint8_t)sys_time - began;
 }
 
-/* After a loss, the shape and the rays slowly dim and brighten. */
+/* After a loss, the shape, the rays and the text slowly dim and brighten. */
 static void next_glow(void) {
-    static uint8_t step;
     uint8_t level;
     if (--glow_left) return;
     glow_left = GLOW_FRAMES;
-    if (++step == GLOWS * 2 - 2) step = 0;
-    level = step < GLOWS ? step : GLOWS * 2 - 2 - step;
+    if (++glow_step == GLOWS * 2 - 2) glow_step = 0;
+    level = glow_step < GLOWS ? glow_step : GLOWS * 2 - 2 - glow_step;
     make_colours(level);
     vsync();
-    set_bkg_palette(0, 8, colours);
+    send_colours();
     glow = level;
     read_keys();
 }
@@ -671,6 +689,8 @@ static void new_game(void) {
     memset(mine, 0, CELLS);
     memset(count, 0, CELLS);
     state = STATE_READY;
+    glow = glow_step = 0;                   /* so that the next loss starts at its brightest */
+    glow_left = GLOW_FRAMES;
     flags = 0;
     blown = NONE;
     near_only = 0;

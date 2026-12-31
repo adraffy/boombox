@@ -41,6 +41,7 @@ src/main.c            the rules, the controls and drawing a still shape
 src/turn.c            the turn animation, with turn_asm.s
 src/draw_asm.s        fills in the tile map
 src/burst.c           the shape coming apart when you hit a mine, with burst_asm.s
+src/text_asm.s        gives the text its own colour after a loss
 src/title.c           shows the title, with title_asm.s
 src/debug.c           the debug menu
 src/far.c             copies things from other banks for the last two, which are in the second bank
@@ -55,9 +56,9 @@ tools/player/         the emulator, and a page to play in a browser. Not ours: s
 - Turning shows three ready-made pictures. Turning back plays them the other way round.
 - Backgrounds are in `BACKDROPS`: up to four tiles and a rule for where they go. They use the colours of the top of the shape, so they change when it turns.
 - When you hit a mine, the others blink twice and the shape bursts into its blocks. The game works this out as it goes, with no ready-made pictures: blocks move by whole blocks, so every 8x8 square is two halves and each half shows one side of one block. There is a tile for every pair. See the top of `burst.c`.
-- After a loss the colours are those of embers, which slowly dim and brighten, and there are rays in place of the level's background. `tinted()` in `model.ts` and `tint()` in `main.c` have to do the same sums.
+- After a loss the colours are those of embers, which slowly dim and brighten, and there are rays in place of the level's background. `tinted()` in `model.ts` and `tint()` in `main.c` have to do the same sums. The lines of text go from yellow to red with them. The 1s are drawn with the same colour as the text, so `change_text` (`text_asm.s`) swaps it between the text and the shape as the screen is drawn.
 - The title is a film. `title.ts` plays the computer's games when you build, and `title.c` only shows the scenes. The rays and the floor move by changing what is on their tiles. All of it behind the cube has the same three colours, and an interrupt swaps two of them part way down the screen.
-- The debug menu: hold SELECT and press START on the title. It is one line at the bottom, with the level it makes above it. Up and down pick a setting (SHAPE, BACK, COLOUR or MINES), left and right change it, and A or START plays. MINES can be NORMAL, ALL or ONE, for a quick loss or win. SELECT and START together come back to it. Backgrounds that need too many tiles round a shape are left out.
+- The debug menu: hold SELECT and press START on the title. It is one line at the bottom, with the level it makes above it. Up and down pick a setting (SHAPE, BG, COLOUR or MINES), left and right change it, and A or START plays. MINES can be NORMAL, ALL or ONE, for a quick loss or win. SELECT and START together come back to it. Backgrounds that need too many tiles round a shape are left out.
 - To add a level, add a line to `SHAPES`, before `MINI`, which is the title's cube. Shapes have to fit in 4x4x4 blocks and have at most 96 cells. No count can reach 10, because there is no picture for it.
 
 ## Limits to watch

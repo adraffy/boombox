@@ -353,6 +353,7 @@ put('covered_colour', faces.flatMap((f) => [0, 1, 2].map((side) => rgb(model.fac
 put('open_colour', faces.flatMap((f) => [0, 1, 2].map((side) => rgb(model.faceColour(f, side, true)))), 'uint16_t');
 put('sprite_colours', SPRITE_PALETTES.flat().map((c) => rgb(model.colourOf(c))), 'uint16_t');
 put('embers', Array.from({ length: model.GLOWS * 32 }, (_, i) => rgb(model.ember(i & 31, i >> 5))), 'uint16_t');
+put('ember_text', model.EMBER_TEXT.map(rgb), 'uint16_t');
 put('burst_colours', model.BURST_PALETTES.flat().map((c) => [D, 'n1', 'in', 'Ct', 'Rt', 'Cl', 'Rl', 'Cr', 'Rr'].indexOf(c)));
 put('burst_spread', model.BURST_ROWS.flatMap((row) => model.SPREAD[row])); // four for each picture
 put('spark_x', model.SPARKS.map((p) => p[0]), 'int8_t');
@@ -378,7 +379,9 @@ const defines = { TILE_BLANK: place(0), SPRITE_TILE_COUNT: sprites.length, BLAST
   HIDDEN_COL: model.HIDDEN_AT.col, HIDDEN_WIDTH: hidden.length, CLEAR_WIDTH: clear.length, SPRITE_WHITE_POLE: whitePole, SPRITE_CURSOR: cursorFirst, BACK_FIRST: place(backFirst), BACK_TILES: model.BACK_TILES, BACK_COUNT: model.BACK_NAMES.length, RIM_FIRST, ICON_FLAG: place(iconFlag.tile), ICON_FLAG_ATTR: iconFlag.attr,
   TURN_STEPS, TURN_COLOURS: model.TURN_PALETTES.length * 4, FIRST_PART, SECOND_TILE,
   COLOUR_BACK: rgb(model.colourOf(D)), COLOUR_ONE: rgb(model.colourOf('n1')), COLOUR_RED: rgb(model.colourOf('n3')), COLOUR_WHITE: rgb(model.colourOf('white')),
-  BACK_RED: rgb(model.RED_BACK), BACK_EMBER: rgb(model.EMBER_BACK), COLOUR_MINE: rgb(model.EMBER_MINE), COLOUR_BLAST: rgb(model.EMBER_BLAST), HEATS: model.HEATS, COLOUR_YELLOW: rgb(model.colourOf('yellow')), COLOUR_IDLE: rgb(model.colourOf('idle')), CURSOR_COLOUR: SPRITE_PALETTES[0].indexOf('yellow'), COLOUR_EIGHT: rgb(model.colourOf('n8')), COLOUR_IN: rgb(model.colourOf('in')),
+  BACK_RED: rgb(model.RED_BACK), BACK_EMBER: rgb(model.EMBER_BACK), COLOUR_MINE: rgb(model.EMBER_MINE), COLOUR_BLAST: rgb(model.EMBER_BLAST), TEXT_TOP: model.TEXT_TOP,
+  COLOUR_TEXT: rgb(model.colourOf('n1')) | 0x8000, // the console ignores the highest bit, and it tells the text from the 1s
+  HEATS: model.HEATS, COLOUR_YELLOW: rgb(model.colourOf('yellow')), COLOUR_IDLE: rgb(model.colourOf('idle')), CURSOR_COLOUR: SPRITE_PALETTES[0].indexOf('yellow'), COLOUR_EIGHT: rgb(model.colourOf('n8')), COLOUR_IN: rgb(model.colourOf('in')),
   GLOWS: model.GLOWS, RED_SPRITE, BURST_PICTURES: model.BURST_ROWS.length, BURST_OUT: model.BURST_OUT, SPARKS: model.SPARKS.length, BURST_TILE_COUNT: burst.count, BLOCKS: Math.max(...poses.map((p) => p.blocks.length)),
   BACK_BANK: backBank.number, BACK_RAYS: model.BACK_NAMES.length, RAY_FIRST, RAY_TILE_COUNT: rayArt.length, RAYS_IN_ALL, RIM_ROOM, RIM_MORE_FIRST,
   BACK_WON: rgb(model.WON_BACK),

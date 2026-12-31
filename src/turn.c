@@ -61,10 +61,9 @@ static void make_turn_colours(uint8_t plan) {
         named[2 + i + i] = from[face];
         named[3 + i + i] = from[face + 1];
     }
-    tint(named + 2, 6, glow);
     named[0] = COLOUR_BACK;
-    named[1] = COLOUR_ONE;
-    tint(named, 2, 0);
+    named[1] = COLOUR_TEXT;
+    tint(named, 8, glow);
     for (i = 0; i < TURN_COLOURS; i++) turn_colours[i] = named[turn_palettes[i]];
 }
 

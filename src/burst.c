@@ -56,7 +56,7 @@ static void make_burst_colours(void) {
     palette_color_t named[9];
     uint8_t i, face;
     named[0] = COLOUR_BACK;
-    named[1] = COLOUR_ONE;
+    named[1] = COLOUR_TEXT;
     named[2] = COLOUR_IN;
     for (i = 0; i < 3; i++) {
         face = facing[i] * 3 + i;
