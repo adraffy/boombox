@@ -7,7 +7,7 @@ Boombox is minesweeper on the outside of shapes made of blocks, for the Game Boy
 ## Commands
 
 ```sh
-tools/setup.sh                        # once: downloads GBDK 4.6.0 (Apple silicon Mac)
+tools/setup.sh                        # once: downloads GBDK 4.6.0 (Mac or Linux)
 make                                  # builds build/boombox.gbc
 make test                             # every test, in an emulator (about 90 s)
 TEST_ONLY=0 node playtest.mjs         # one test, by its place in the list
@@ -15,6 +15,8 @@ node still.mjs 1046 18 16 0,2 stairs  # draws a board without running the game
 ```
 
 Run `make test` before calling work done, and look at the screenshots in `build/shots/`.
+
+GitHub builds and tests every push (`.github/workflows/build.yml`). Pushing a tag like `v1.0` publishes a release with `boombox.gbc`, so only do that when the user asks.
 
 ## The real console
 

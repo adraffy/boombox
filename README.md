@@ -2,7 +2,7 @@
 
 Minesweeper on the outside of a box you can turn, for the Game Boy Color.
 
-![Six screens from the game](images/screens.png)
+![Nine screens from the game: cubes, stairs and other shapes, holes, a loss and a win](images/screens.png)
 
 ## Install
 
@@ -31,7 +31,7 @@ There are 17 levels: cubes, stairs, a jack, a temple and more.
 
 ## Build
 
-On a Mac with an Apple chip and Node 22 or later, run `tools/setup.sh` once, then `make`. `make play` runs it in a browser, and `make test` plays it automatically.
+On a Mac or Linux with Node 22 or later, run `tools/setup.sh` once, then `make`. `make play` runs it in a browser, and `make test` plays it automatically.
 
 ## License
 
