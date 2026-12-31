@@ -124,14 +124,28 @@ const NIGHT = (() => { // stars: about a third of the squares have one, and the 
   for (let i = 0; i < 360; i++) { const n = rnd(), near = [1, 2, 19, 20, 21, 40].some((k) => sky[i - k] >= 3); sky.push(n < 0.13 ? 1 : n < 0.25 ? 2 : n < 0.32 && !near ? 3 : n < 0.36 && !near ? 4 : 0); }
   return sky;
 })();
+const slanted = (f) => Array.from({ length: 8 }, (_, y) => Array.from({ length: 8 }, (_, x) => (f(x, y) % 8 < 4 ? 'o' : '.')).join('')).join(' ');
 export const BACKDROPS = {
   stars: { tiles: ['........ ........ .....o.. ........ ........ ........ ........ ........', '........ ........ ........ ........ ........ ..+..... ........ ........',
     '........ ........ ........ ........ ....#... ........ ........ ........', '........ ..o..... ..+..... oo+#+oo. ..+..... ..o..... ........ ........'], at: (tx, ty) => NIGHT[ty * 20 + tx] },
   dots: { tiles: ['........ ........ ........ ...oo... ...oo... ........ ........ ........'], at: () => 1 },
   checks: { tiles: [Array(8).fill('oooooooo').join(' ')], at: (tx, ty) => (tx + ty) % 2 },
-  stripes: { tiles: [Array.from({ length: 8 }, (_, y) => Array.from({ length: 8 }, (_, x) => ((x + y) % 8 < 4 ? 'o' : '.')).join('')).join(' ')], at: () => 1 },
+  stripes: { tiles: [slanted((x, y) => x + y)], at: () => 1 },
+  arrows: { tiles: [slanted((x, y) => x + y), slanted((x, y) => 7 - x + y)], at: (tx) => (tx < 10 ? 1 : 2) }, // stripes that point up
 };
 export const BACK_NAMES = Object.keys(BACKDROPS), BACK_INK = { '.': D, '+': 'Ct', o: 'Rt', '#': 'n1' };
+const BACK_FROM = 8; // how many pixels from the shape it starts
+
+/* Where the background meets the shape: the colours of a square that has none of the shape in it, but is close to it. There
+ * is a dark edge of the same width all the way round, with the line of light in it. Dots and stars are whole or not there. */
+export function rimSquare(pose, back, tx, ty) {
+  const { tiles, at } = BACKDROPS[back], n = at(tx, ty), art = n ? tiles[n - 1].split(' ').join('') : '.'.repeat(64), places = art.split('').map((_, i) => (ty * 8 + (i >> 3)) * W + tx * 8 + (i & 7));
+  const line = places.map((i) => pose.glow[(i / W) | 0][i % W]), light = line.find(Boolean), whole = back === 'dots' || back === 'stars', cut = whole && places.some((i, k) => art[k] !== '.' && pose.close[i]);
+  return places.map((i, k) => {
+    if (line[k] || cut || pose.close[i]) return line[k] || D;
+    return art[k] !== '.' && light && light !== 'Ct' ? 'Rt' : BACK_INK[art[k]]; // no palette has the brighter ones as well as a side's colour
+  });
+}
 
 /* ---- Levels ----
  * A level is a shape, a background, the number of mines, and the cells that are missing.
@@ -146,17 +160,17 @@ export const SHAPES = [
   { name: 'HOLES', back: 'dots', mines: 13, holes: 14, has: cube },
   { name: 'DIAMOND', back: 'checks', mines: 14, has: cube, gone: (u, v) => u === v && mid(u) },
   { name: 'CHECKS', back: 'stars', mines: 13, has: cube, gone: (u, v) => (u + v) % 2 === 1 && mid(u) },
-  { name: 'STRIPES', back: 'dots', mines: 13, has: cube, gone: (u, v) => (u === 1 && v > 0) || (u === 3 && v === 0) },
+  { name: 'STRIPES', back: 'arrows', mines: 13, has: cube, gone: (u, v) => (u === 1 && v > 0) || (u === 3 && v === 0) },
   { name: 'WINDOW', back: 'checks', mines: 13, has: cube, gone: (u, v) => mid(u) && mid(v) },
   { name: 'GATES', back: 'stripes', mines: 13, has: cube, gone: (u, v, side, x, y, z) => side % 3 !== 0 && z === 2 && !(side === 1 && mid(x)) && !(side === 4 && mid(y)) }, // a wall round the middle, with two ways through
   { name: 'CORNER', back: 'stars', mines: 15, has: corner },
   { name: 'CORNER+', back: 'dots', mines: 13, holes: 12, has: corner },
   { name: 'STAIRS', back: 'checks', mines: 13, has: stairs },
-  { name: 'STAIRS+', back: 'stripes', mines: 12, holes: 10, has: stairs },
-  { name: 'JACK', back: 'stars', mines: 8, has: jack },
+  { name: 'STAIRS+', back: 'arrows', mines: 12, holes: 10, has: stairs },
+  { name: 'JACK', back: 'arrows', mines: 8, has: jack },
   { name: 'JACK+', back: 'dots', mines: 8, holes: 7, has: jack },
   { name: 'TEMPLE', back: 'checks', mines: 13, has: (x, y, z) => z < 2 || (mid(x) && mid(y)) },
-  { name: 'CROSS', back: 'stripes', mines: 14, has: (x, y) => mid(x) || mid(y) },
+  { name: 'CROSS', back: 'stars', mines: 14, has: (x, y) => mid(x) || mid(y) },
   { name: 'TWIST', back: 'dots', mines: 15, has: (x, y, z) => corner(x, y, z) && (high(x) || high(y) || high(z)) },
   { name: 'PEAK', back: 'stars', mines: 14, has: (x, y, z) => x + y + z <= 5 },
 ];
@@ -206,14 +220,16 @@ function glowRound(map) {
   };
   const flipped = (from) => from.map((v) => 1 - v), cells = Uint8Array.from(map.flat(), (c) => (c && c.p && c.q ? 1 : 0));
   const solid = flipped(grown(flipped(grown(cells)))); // the lines between cells count too
-  const one = grown(solid), two = grown(one), three = grown(two), line = two.map((v, i) => v & ~one[i]);
+  const one = grown(solid), two = grown(one), line = two.map((v, i) => v & ~one[i]);
+  let close = two; // everything the background keeps away from
+  for (let i = 3; i < BACK_FROM; i++) close = grown(close);
   // Nothing but text can be drawn above row 16, so where the line would go up there it comes down a pixel instead.
   for (let i = 16 * W; i < 17 * W; i++) if (line[i - W] && !solid[i]) line[i] = 1;
-  const glow = map.map((row) => row.map(() => null)), quiet = Array.from({ length: H / 8 }, () => Array(W / 8).fill(false));
+  const glow = map.map((row) => row.map(() => null)), rim = []; // rim: the squares that need rimSquare
   for (let ty = 2; ty < H / 8; ty++) for (let tx = 0; tx < W / 8; tx++) {
     const votes = [0, 0, 0], here = new Set(), all = Array.from({ length: 64 }, (_, i) => (ty * 8 + (i >> 3)) * W + tx * 8 + (i & 7)), lit = all.filter((i) => line[i]);
-    quiet[ty][tx] = all.some((i) => three[i]); // the background keeps out of these: the shape's squares, and a little way round it
     for (const i of all) if (cells[i]) { const { face } = map[(i / W) | 0][i % W]; if (!face.dark) here.add(face.side); }
+    if (!here.size && all.some((i) => close[i])) rim.push([tx, ty]);
     if (lit.length && !here.size) for (const i of lit) {
       let near = 9, side = 0;
       for (let v = -4; v <= 4; v++) for (let u = -4; u <= 4; u++) { const c = map[((i / W) | 0) + v]?.[(i % W) + u], d = Math.hypot(u, v); if (d < near && c && c.p && c.q) { near = d; side = c.face.side; } }
@@ -222,7 +238,7 @@ function glowRound(map) {
     const side = here.has(1) ? 1 : here.has(2) ? 2 : here.has(0) ? 0 : votes.indexOf(Math.max(...votes));
     for (const i of lit) glow[(i / W) | 0][i % W] = `C${'tlr'[side]}`;
   }
-  return { glow, quiet };
+  return { glow, close, rim };
 }
 
 function makePose(blocks) {
@@ -243,7 +259,7 @@ function makePose(blocks) {
     const here = new Set(map.slice(ty, ty + 8).flatMap((row) => row.slice(tx, tx + 8)).filter((c) => c && c.p && c.q).map((c) => c.face));
     if ([1, 2].every((side) => [...here].some((f) => f.side === side))) for (const f of here) if (f.size < CELL_PIXELS[f.side].length) f.dark = true;
   }
-  const { glow, quiet } = glowRound(map);
+  const { glow, close, rim } = glowRound(map);
   for (const row of map) row.forEach((c, x) => { if (c?.face.dark) row[x] = null; });
   for (const f of faces) if (f.dark) f.size = 0;
   // Cells you can see all of come first, then the ones that are partly covered, then the rest.
@@ -252,7 +268,7 @@ function makePose(blocks) {
   faces.sort((f, g) => { const i = f.order.findIndex((v, k) => v !== g.order[k]); return f.order[i] - g.order[i]; });
   const slotAt = new Map(faces.map((f, slot) => [f.middle.join(), slot]));
   return {
-    blocks, has, faces, slotAt, glow, quiet, full: faces.filter((f) => rank(f) === 0).length, seen: faces.filter((f) => rank(f) < 2).length,
+    blocks, has, faces, slotAt, glow, close, rim, full: faces.filter((f) => rank(f) === 0).length, seen: faces.filter((f) => rank(f) < 2).length,
     map: map.map((row) => row.map((c) => c && { slot: slotAt.get(c.face.middle.join()), p: c.p, q: c.q })),
   };
 }
@@ -422,6 +438,7 @@ function writeBack(bg, shape, isFree, inks = BACK_INK) {
     if (n && isFree(tx, ty)) tiles[n - 1].split(' ').forEach((r, y) => [...r].forEach((c, x) => { bg[ty * 8 + y][tx * 8 + x] = inks[c]; }));
   }
 }
+const hasCells = (pose, tx, ty) => pose.map.slice(ty * 8, ty * 8 + 8).some((row) => row.slice(tx * 8, tx * 8 + 8).some((c) => c && c.p && c.q));
 const writeSmall = (bg, word, col) => word.forEach((row) => { for (let t = 0; t * 8 < HIDDEN_AT.x + row.length; t++) clearSquare(bg, col + t, 17); }) || word.forEach((row, v) => [...row].forEach((c, u) => { if (c === '#') bg[17 * 8 + HIDDEN_AT.y + v][col * 8 + HIDDEN_AT.x + u] = 'n1'; }));
 const writeText = (bg, s, col, row) => [...String(s)].forEach((ch, k) => clearSquare(bg, col + k, row) || FONT[ch]?.split(' ').forEach((r, y) => [...r].forEach((c, x) => {
   if (c === '#') bg[row * 8 + y][(col + k) * 8 + x + 1] = 'n1'; })));
@@ -454,7 +471,9 @@ export function draw(board) {
     looks.push({ base, picture });
   }
   const bg = Array.from({ length: H }, (_, y) => Array.from({ length: W }, (_, x) => background(pose, x, y, (s) => looks[s])));
-  writeBack(bg, board.shape, (tx, ty) => !pose.quiet[ty][tx]);
+  const { back } = SHAPES[board.shape], isRim = new Set(pose.rim.map(String));
+  writeBack(bg, board.shape, (tx, ty) => !isRim.has(`${tx},${ty}`) && !hasCells(pose, tx, ty));
+  for (const [tx, ty] of pose.rim) rimSquare(pose, back, tx, ty).forEach((c, i) => { bg[ty * 8 + (i >> 3)][tx * 8 + (i & 7)] = c; });
   writeTop(bg, board);
   const inView = new Set(view.slice(0, pose.full)), behind = near[here].filter((c) => mark[c] !== HOLE && !inView.has(c)).length;
   if (state === WON) writeText(bg, 'SOLVED', 1, 17);

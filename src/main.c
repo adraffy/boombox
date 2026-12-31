@@ -364,20 +364,30 @@ static void look_at_slots(void) {
 
 void build_map(const square_t *squares, uint8_t n);      /* draw_asm.s */
 
+/* The tiles for the squares round the shape. They wait here until it is time to show them, since the old ones are still in
+ * use. Nothing is turning by then, so there is room. The tiles of a new background wait just before them. */
+#define BACK_WAITING TURN_TILES
+#define RIM_WAITING (TURN_TILES + BACK_TILES * 16)
+static uint8_t rim_waiting;       /* how many */
+
 /* The squares of one pose are not all those of the next, and a turn draws over the map. This puts back what never changes:
  * the background and the squares round the shape. */
 static void clear_map(void) {
-    const rim_t *r;
+    const rim_t *rim;
+    const rim_square_t *r;
     uint8_t n;
     uint8_t *to;
     fill_back();
     SWITCH_ROM(pose_bank);
     memset(MAP_ATTRS, 0, MAP_SIZE);
-    for (r = pose->rim, n = pose->rim_count; n; n--, r++) {
+    rim = pose->rims + shapes[shape].back;
+    for (r = rim->squares, n = rim->count; n; n--, r++) {
         to = r->to;
         *to = r->tile;
         to[TO_ATTRS] = r->colours;
     }
+    rim_waiting = rim->tile_count;
+    memcpy(RIM_WAITING, rim->tiles, (uint16_t)rim_waiting << 4);
     memcpy(bottom_tiles, BOTTOM_LINE, sizeof(bottom_tiles));
     memcpy(bottom_attrs, BOTTOM_LINE + TO_ATTRS, sizeof(bottom_attrs));
 }
@@ -419,13 +429,15 @@ static void show(void) {
     draw_bottom();
     if (back != back_shown) {
         SWITCH_ROM(TILE_BANK);
-        memcpy(TURN_TILES, back->tiles, BACK_TILES * 16);     /* nothing is turning, so there is room here */
+        memcpy(BACK_WAITING, back->tiles, BACK_TILES * 16);
         SWITCH_ROM(pose_bank);
     }
     release_sprites();
     send(VBK_TILES, screen + 64, MAP_TILES, MAP_SIZE / 16);
     send(VBK_ATTRIBUTES, screen + 64, MAP_ATTRS, MAP_SIZE / 16);
-    if (back != back_shown) send(VBK_TILES, (uint8_t *)(0x8000 + BACK_FIRST * 16), TURN_TILES, BACK_TILES);
+    if (back != back_shown) send(VBK_TILES, (uint8_t *)(0x8000 + BACK_FIRST * 16), BACK_WAITING, BACK_TILES);
+    if (rim_waiting) send(1, (uint8_t *)(0x9000 + RIM_FIRST * 16), RIM_WAITING, rim_waiting);
+    rim_waiting = 0;
     LCDC_REG ^= LCDCF_BG9C00;
     set_bkg_palette(0, 8, colours);
     if (tint_now != tint_shown) set_sprite_palette(0, 8, sprite_now);
