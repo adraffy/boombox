@@ -180,7 +180,7 @@ for (const s of EXAMPLES) {
 }
 blastFirst.push(blastTiles.length);
 // Leaning digits go wherever there is room left: with the sprites, with the explosion, and the rest after the background tiles.
-const FIRST_PART = 96, SECOND_TILE = 32;
+const FIRST_PART = 96, SECOND_TILE = 32, ICON_TILE = 128 - model.ICONS.length;
 const leaning: number[][] = [], leaningAt = [1, 2].flatMap((side) => [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n): { tile: number; bank: number; last?: boolean } => {
   const tile = drawn(model.artOf(n, side), 1);
   if (sprites.length < SECOND_TILE) return { tile: sprites.push(tile) - 1, bank: 0 };
@@ -193,7 +193,7 @@ const inks = PICTURE_NAMES.map((p) => model.inkOf(p)), RED_SPRITE = 7, spritePal
 
 /* ---- Where tiles go in video memory ----
  * Bank 0, 0x9000: the shape's tiles, 0 to 127. 0x8800: text, more of the shape's tiles, and some leaning digits, 128 to 255.
- * Bank 0, 0x8000: sprites, then the second part of the middle turning picture.
+ * Bank 0, 0x8000: sprites, then the second part of the middle turning picture, and the debug menu's icons at the end.
  * Bank 1, 0x8000: the first part of the middle turning picture, then the explosion and more leaning digits. 0x8800 and up: the other two,
  * which end before tile MORE_FIRST at 0x9000. After that come any more of the shape's tiles, and then the squares round it. */
 const MORE_FIRST = 58, leaningFirst = 256 - leaning.length, shapeTiles = tiles.length - textTiles;
@@ -230,7 +230,7 @@ interface Turning { slot: number; count: number; squares: { slots: number[]; key
 const turning: Turning[] = [];
 poses.forEach((pose, p) => [0, 1, 2].forEach((axis) => Array.from({ length: TURN_STEPS }, (_, i) => i + 1).forEach((step) => {
   const picture = model.turnPicture(pose, axis, step), middle = step === 2, count = picture.squares.length;
-  if (count <= FIRST_PART || count > (middle ? FIRST_PART + 128 - SECOND_TILE : 128 + MORE_FIRST)) throw new Error(`a turning picture has ${count} squares`);
+  if (count <= FIRST_PART || count > (middle ? FIRST_PART + ICON_TILE - SECOND_TILE : 128 + MORE_FIRST)) throw new Error(`a turning picture has ${count} squares`);
   const pictureTiles = new Map<string, number[]>(), tables = new Map<string, Way[]>();
   let last = 0;
   const squares = picture.squares.map(({ tx, ty, slots }, i) => {
@@ -371,13 +371,15 @@ put('shapes', SHAPES.map((s, i) => { const d = different.indexOf(shapes[i]); ret
 const places = (list: { bank: number; at: number }[]) => list.map(({ bank, at }) => `{${bank},(const uint8_t *)${at}}`);
 const farArrays: typeof arrays = [['far_t', 'title_scenes', places(titles.film)], ['far_t', 'title_rays', places(titles.rays)], ['far_t', 'title_floors', places(titles.floor)], ['far_t', 'title_fixed', places(titles.fixed)],
   ['far_t', 'title_maps', places(titles.maps)], ['uint16_t', 'title_tones', titles.tones],
-  ['char', 'back_names', model.BACK_NAMES.flatMap((n) => [...n.toUpperCase().padEnd(8)].map((c) => `'${c}'`))], ['uint8_t', 'ways', model.WAYS.flat()]]; // both for debug.c // maps: tiles then colours, without the line round the cube and then with it
+  // maps: tiles then colours, without the line round the cube and then with it. The rest are for debug.c
+  ['char', 'back_names', model.BACK_NAMES.flatMap((n) => [...n.toUpperCase().padEnd(8)].map((c) => `'${c}'`))], ['uint8_t', 'ways', model.WAYS.flat()],
+  ['uint8_t', 'icon_at', model.ICONS.map(([col]) => col)], ['uint8_t', 'icon_tiles', model.ICONS.flatMap((icon) => spriteTile(model.iconSprite(icon).pixels.map(([x, y]) => [x, y, 1])))]];
 
 const defines = { TILE_BLANK: place(0), SPRITE_TILE_COUNT: sprites.length, BLAST_TILE_COUNT: blastTiles.length, MORE_FIRST, MORE_TILE_COUNT: more.length + 1, TILE_BANK: first.number,
   CELLS, NEAR, NEAR_LEFT: model.NEAR_LEFT, SHAPE_COUNT: SHAPES.length, PICTURE_COUNT: PICTURE_NAMES.length, LOOK_PICTURE: BASES.length - 1,
   PIC_FLAG: PIC('flag'), PIC_MINE: PIC('mine'), PIC_CROSS: PIC('cross'), PIC_DOT: PIC('dot'), PIC_BOOM: PIC('boom'), PIC_BLAST: PIC('blast'),
   HIDDEN_COL: model.HIDDEN_AT.col, HIDDEN_WIDTH: hidden.length, CLEAR_WIDTH: clear.length, SPRITE_WHITE_POLE: whitePole, SPRITE_CURSOR: cursorFirst, BACK_FIRST: place(backFirst), BACK_TILES: model.BACK_TILES, BACK_COUNT: model.BACK_NAMES.length, RIM_FIRST, ICON_FLAG: place(iconFlag.tile), ICON_FLAG_ATTR: iconFlag.attr,
-  TURN_STEPS, TURN_COLOURS: model.TURN_PALETTES.length * 4, FIRST_PART, SECOND_TILE,
+  TURN_STEPS, TURN_COLOURS: model.TURN_PALETTES.length * 4, FIRST_PART, SECOND_TILE, ICON_TILE, ICONS: model.ICONS.length,
   COLOUR_BACK: rgb(model.colourOf(D)), COLOUR_ONE: rgb(model.colourOf('n1')), COLOUR_RED: rgb(model.colourOf('n3')), COLOUR_WHITE: rgb(model.colourOf('white')),
   BACK_RED: rgb(model.RED_BACK), BACK_EMBER: rgb(model.EMBER_BACK), COLOUR_MINE: rgb(model.EMBER_MINE), COLOUR_BLAST: rgb(model.EMBER_BLAST), TEXT_TOP: model.TEXT_TOP,
   COLOUR_TEXT: rgb(model.colourOf('n1')) | 0x8000, // the console ignores the highest bit, and it tells the text from the 1s

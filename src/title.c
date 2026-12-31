@@ -83,34 +83,45 @@ static void make_map(void) {
     memset(obj + n, 0, MAX_SPRITES * 4 - n);
 }
 
-/* Shows the title until START is pressed, and leaves the screen dark. It starts with the screen off. */
+/* Shows the title until START is pressed, and leaves the screen dark. When it starts, the screen is off or shows the debug menu. */
 uint8_t show_title(void) {
     static const palette_color_t dark[32];
     uint8_t map, next = 0, stage = READY, scene_left = 0, floor_left = FLOOR_FRAMES, ray_left = RAY_FRAMES, tone_left = TONE_FRAMES, press_left = PRESS_ON, showing, step;
 
     title_floor = title_ray = title_tone = title_scene = rays_waiting = band = half = 0;
     title_press = 1;
-    for (map = 0; map < 2; map++) {
-        screen = map ? (uint8_t *)0x9C00 : (uint8_t *)0x9800;
-        far_copy(title_maps[0].bank, screen, title_maps[0].at, 18 * 32);
-        VBK_REG = VBK_ATTRIBUTES;
-        far_copy(title_maps[1].bank, screen, title_maps[1].at, 18 * 32);
-        VBK_REG = VBK_TILES;
+    vsync();                            /* none of these wait if the screen is off */
+    LCDC_REG &= ~LCDCF_OBJON;
+    set_bkg_palette(0, 8, dark);
+    memset((uint8_t *)shadow_OAM, 0, MAX_SPRITES * 4);
+    ENABLE_OAM_DMA;
+    for (map = 0; map < 4; map++) {     /* the tiles and colours of both maps */
+        far_copy(title_maps[map & 1].bank, MAP_TILES, title_maps[map & 1].at, 18 * 32);
+        vsync();
+        send(map & 1, map & 2 ? (uint8_t *)0x9C00 : (uint8_t *)0x9800, MAP_TILES, 18 * 32 / 16);
     }
+    screen = (uint8_t *)0x9C00;
+    vsync();
     send_rays(0, 2);
+    vsync();
     send_rays(0, 1);
+    vsync();
     send_floor();
+    vsync();
     far_send(title_fixed[0].bank, 1, TITLE_TILES + TITLE_RAYS * 16, title_fixed[0].at, TITLE_FIXED);
     fetch_scene(0);
+    vsync();
     send(0, TITLE_TILES + TITLE_FLOOR * 16, TURN_TILES, TITLE_CUBE);
     make_map();
     memset(colours, 0, sizeof(colours));
     set_colours();
+    vsync();
     set_bkg_palette(0, 8, colours);
     memcpy(sprite_now, sprite_colours, sizeof(sprite_now));
     sprite_now[RED_SPRITE * 4 + 1] = COLOUR_RED;
     set_sprite_palette(0, 8, sprite_now);
     disable_interrupts();
+    remove_LCD(change_text);
     add_LCD(change_band);
     STAT_REG = STATF_LYC;
     LYC_REG = HORIZON - 1;

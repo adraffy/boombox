@@ -812,23 +812,15 @@ static uint8_t direction_now(void) {
     return (dirs & J_UP) ? 0 : (dirs & J_DOWN) ? 1 : (dirs & J_LEFT) ? 2 : 3;
 }
 
-void main(void) {
-    static const uint8_t turn_for[] = { TIP_UP, TIP_DOWN, SPIN_LEFT, SPIN_RIGHT };
-    uint8_t direction, changed, map, tile, fresh, gone;
-
-    cpu_fast();
-    DISPLAY_OFF;
-    sound_init();
-    SWITCH_ROM(TILE_BANK);
-    set_sprite_data(0, SPRITE_TILE_COUNT, sprite_tiles);
-    VBK_REG = 1;
-    set_sprite_data(BLAST_TILE, BLAST_TILE_COUNT, blast_tiles);
-    VBK_REG = 0;
+/* Shows the title, then the first level or the debug menu. */
+static void start(void) {
+    uint8_t map, tile;
     SWITCH_ROM(CODE_BANK);
-    start_debug();
     debug = menu = show_title() != 0;
+    if (!debug) shape = 0;
 
     /* The title used all the rest of video memory. The screen is dark while this puts the game's tiles there. */
+    back_shown = look_shown = NONE;
     SWITCH_ROM(TILE_BANK);
     set_bkg_data(0, 128, bg_tiles);
     set_bkg_data(128, 128, bg_tiles + 128 * 16);
@@ -847,6 +839,23 @@ void main(void) {
     }
     new_game();
     show();
+}
+
+void main(void) {
+    static const uint8_t turn_for[] = { TIP_UP, TIP_DOWN, SPIN_LEFT, SPIN_RIGHT };
+    uint8_t direction, changed, fresh, gone;
+
+    cpu_fast();
+    DISPLAY_OFF;
+    sound_init();
+    SWITCH_ROM(TILE_BANK);
+    set_sprite_data(0, SPRITE_TILE_COUNT, sprite_tiles);
+    VBK_REG = 1;
+    set_sprite_data(BLAST_TILE, BLAST_TILE_COUNT, blast_tiles);
+    VBK_REG = 0;
+    SWITCH_ROM(CODE_BANK);
+    start_debug();
+    start();
 
     for (;;) {
         busy = 0;
@@ -867,9 +876,11 @@ void main(void) {
         direction = direction_now();
         pressed = released = 0;
         if (menu) {
-            if (direction != NONE) {
+            if (fresh & J_B) {
+                start();
+            } else if (direction != NONE || (fresh & J_SELECT)) {
                 SWITCH_ROM(CODE_BANK);
-                change_debug(direction);
+                change_debug(direction == NONE ? RANDOM : direction);
                 new_game();
                 show();
             } else if (fresh & (J_A | J_START)) {

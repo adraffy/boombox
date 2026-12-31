@@ -550,6 +550,10 @@ function behindOf(pose: Pose, back: string): string[][] {
   })());
 }
 
+// Which way to press in the debug menu: up and down, left, and right. There is no room for these with the letters, so they are sprites.
+export const ICONS: [col: number, art: string][] = [[1, '..#.. .###. ##### ..... ##### .###. ..#..'], [9, '...#. ..##. .###. ####. .###. ..##. ...#.'], [17, '.#... .##.. .###. .#### .###. .##.. .#...']];
+export const iconSprite = ([col, art]: [number, string]): Sprite => ({ x: col * 8, y: 17 * 8, pixels: art.split(' ').flatMap((r, y) => [...r].flatMap((c, x): Pixel[] => (c === '#' ? [[x + 1, y, 'n1']] : []))) });
+
 export function draw(board: Board): Shot {
   if (board.burst) return drawBurst(board);
   const { state, view, mark, cursor, blown, facing } = board, pose = poseOf(board), { near } = shapeOf(board.shape);
@@ -570,7 +574,7 @@ export function draw(board: Board): Shot {
   const lookAt = (s: number) => looks[s], bg = behindOf(pose, backOf(board)).map((row, y) => row.map((c, x) => c || background(pose, x, y, lookAt)));
   writeTop(bg, board);
   const inView = new Set(view.slice(0, pose.full)), behind = near[here].filter((c) => mark[c] !== HOLE && !inView.has(c)).length;
-  if (board.menu) { writeText(bg, board.menu[0], 1, 17); writeText(bg, board.menu[1], 9, 17); }
+  if (board.menu) { writeText(bg, `*${board.menu[0]}`, 1, 17); writeText(bg, `<${board.menu[1]}`, 9, 17); writeText(bg, '>', 17, 17); sprites.push(...ICONS.map(iconSprite)); }
   else if (state === WON) writeText(bg, 'SOLVED', 1, 17);
   else if (state === LOST) writeLost(bg, board);
   else if (state === READY) writeText(bg, SHAPES[board.shape].name, 1, 17);

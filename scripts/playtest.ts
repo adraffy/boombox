@@ -190,6 +190,63 @@ test('debug menu: every shape by name, all 24 ways to hold one, and up and down 
   for (const row of [1, 0, 3, 2]) { press(gb, 'up'); check(gb.get('menu_row') === row, 'up did not go round'); checkScreen(gb, `row ${row}`); }
 });
 
+test('debug menu: SELECT picks at random, and leaves the setting and the mines alone', async () => {
+  const gb = await boot(CUBE, 30, true), seen = { shape: new Set<number>(), level_back: new Set<number>(), debug_way: new Set<number>() }, names = Object.keys(seen) as (keyof typeof seen)[];
+  menuTo(gb, 3); press(gb, 'left');
+  for (let i = 0; i < 60; i++) {
+    const before = names.map((name) => gb.get(name)).join();
+    gb.frame(i % 7); press(gb, 'select');
+    check(names.map((name) => gb.get(name)).join() !== before, 'SELECT changed nothing');
+    check(gb.get('menu') === 1 && gb.get('menu_row') === 3 && gb.get('debug_mines') === 2 && gb.get('mines') === 1, 'SELECT changed more than it should');
+    names.forEach((name) => seen[name].add(gb.get(name)));
+    checkScreen(gb, `random level ${i}, ${before}`);
+    if (i === 5) gb.shot('debug_random');
+  }
+  check(seen.shape.size > 12 && seen.level_back.size === model.BACK_NAMES.length && seen.debug_way.size > 16, `only ${names.map((name) => `${seen[name].size} of ${name}`)}`);
+  press(gb, 'A');
+  checkScreen(gb, 'playing the last one');
+  return names.map((name) => `${seen[name].size} of ${name}`).join(', ');
+});
+
+test('debug menu: B goes back to the title, with only a dark screen in between, and what you picked stays', async () => {
+  const gb = await boot(CUBE, 30, true), isEven = () => { const px = gb.pixels(), first = px.readUInt32LE(0); return Array.from({ length: 160 * 144 }, (_, k) => px.readUInt32LE(k * 4)).every((v) => v === first) && first; };
+  // Goes to the title in the middle of whatever is on show, then back by START alone or with SELECT.
+  const toTitle = async (where: string) => {
+    let dark = 0, i = 0;
+    const menu = gb.pixels();
+    gb.hold('B');
+    for (; i < 60 && (!dark || isEven() !== false); i++) {
+      if (i === 4) gb.hold();
+      gb.frame();
+      const even = isEven();
+      if (even !== false) { check((even & 0xffffff) === 0, `${where}: the screen flashed ${even.toString(16)}`); dark++; } else if (!dark) check(gb.pixels().equals(menu), `${where}: the menu changed on the way out`);
+    }
+    check(dark > 0 && dark < 25, `${where}: the screen was dark for ${dark} frames`);
+    for (const wait of [2, 30, 200]) { gb.frame(wait); await checkTitle(gb, where); }
+  };
+  const open = () => { gb.hold('select'); gb.frame(3); gb.hold('select', 'start'); gb.frame(4); gb.hold(); settle(gb); };
+  await toTitle('from the first menu');
+  open();
+  press(gb, 'left'); press(gb, 'left'); menuTo(gb, 2); press(gb, 'right'); menuTo(gb, 3); press(gb, 'right');
+  const picked = read(gb);
+  // After a loss, since the rays and the colours of the embers have to go as well.
+  press(gb, 'start'); press(gb, 'A');
+  for (let i = 0; gb.get('state') !== LOST || gb.get('exploding'); i++) { check(i < 200, 'no mine went off'); gb.frame(); }
+  settle(gb); checkScreen(gb, 'after a loss');
+  open(); checkScreen(gb, 'the menu after a loss');
+  await toTitle('after a loss');
+  open();
+  const now = read(gb);
+  check(gb.get('menu') === 1 && now.shape === picked.shape && now.mines === picked.mines && now.facing.join() === picked.facing.join(), 'the menu forgot what was picked');
+  checkScreen(gb, 'the menu again');
+  await toTitle('the third time');
+  press(gb, 'start');
+  check(gb.get('shape') === 0 && !gb.get('debug') && gb.get('mines') === SHAPES[0].mines, 'START did not go to the first level');
+  checkScreen(gb, 'the first level');
+  press(gb, 'A'); turnBy(gb, 'left');
+  checkScreen(gb, 'the first level, turned');
+});
+
 for (const { shape, name, missing } of LEVELS) test(`debug menu: ${name} with nothing but mines, and with just one`, async () => {
   const gb = await boot(CUBE, 30, true), { cells } = shapeOf(shape);
   while (gb.get('shape') !== shape) press(gb, shape > SHAPES.length / 2 ? 'left' : 'right');

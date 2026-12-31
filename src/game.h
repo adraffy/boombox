@@ -64,6 +64,7 @@ void draw_burst(uint8_t n);
 uint8_t show_title(void);
 void start_debug(void);
 void change_debug(uint8_t direction);
+#define RANDOM 4                    /* in place of a direction, to change everything but the mines */
 void debug_level(void);
 void draw_menu(void);
 
