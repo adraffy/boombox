@@ -9,13 +9,15 @@ Boombox is minesweeper on the outside of shapes made of blocks, for the Game Boy
 ```sh
 tools/setup.sh                                # once: downloads GBDK 4.6.0 (Mac or Linux)
 make                                          # builds build/boombox.gbc
-make test                                     # every test, in an emulator (about 2 minutes)
+make test                                     # every test, in an emulator (about 4 minutes)
 make check                                    # checks the types. Building doesn't
 TEST_ONLY=0 bun scripts/playtest.ts           # one test, by its place in the list
 bun scripts/still.ts 1046 18 16 0,2 stairs    # draws a board without running the game
 ```
 
 Run `make test` and `make check` before calling work done, and look at the screenshots in `build/shots/`.
+
+Keep a copy of every picture and GIF you make for the user in `samples/`, with the date and time first in its name. Git ignores that folder.
 
 GitHub builds and tests every push (`.github/workflows/build.yml`). Pushing a tag like `v1.0` publishes a release with `boombox.gbc`, so only do that when the user asks.
 
@@ -28,7 +30,9 @@ GitHub builds and tests every push (`.github/workflows/build.yml`). Pushing a ta
 
 ```
 scripts/model.ts      levels, colours, pictures, which cells touch, turns, and what the screen should look like
-scripts/convert.ts    turns model.ts into build/art.c, build/art.h and build/banks.bin
+scripts/title.ts      the title screen: its letters, rays, floor and colours, and the games the computer plays on it
+scripts/convert.ts    turns model.ts into build/art.c, build/art1.c, build/art.h and build/banks.bin
+scripts/titledata.ts  the same for title.ts
 scripts/addbanks.ts   puts banks.bin in the finished game. Compiling that much data would take minutes
 scripts/playtest.ts   the tests
 scripts/still.ts      draws one board to build/shots/
@@ -37,6 +41,9 @@ src/main.c            the rules, the controls and drawing a still shape
 src/turn.c            the turn animation, with turn_asm.s
 src/draw_asm.s        fills in the tile map
 src/burst.c           the shape coming apart when you hit a mine, with burst_asm.s
+src/title.c           shows the title, with title_asm.s
+src/debug.c           the debug menu
+src/far.c             copies things from other banks for the last two, which are in the second bank
 src/sound.c           sound effects
 tools/player/         the emulator, and a page to play in a browser. Not ours: see the licenses there
 ```
@@ -49,7 +56,9 @@ tools/player/         the emulator, and a page to play in a browser. Not ours: s
 - Backgrounds are in `BACKDROPS`: up to four tiles and a rule for where they go. They use the colours of the top of the shape, so they change when it turns.
 - When you hit a mine, the others blink twice and the shape bursts into its blocks. The game works this out as it goes, with no ready-made pictures: blocks move by whole blocks, so every 8x8 square is two halves and each half shows one side of one block. There is a tile for every pair. See the top of `burst.c`.
 - After a loss the colours are those of embers, which slowly dim and brighten, and there are rays in place of the level's background. `tinted()` in `model.ts` and `tint()` in `main.c` have to do the same sums.
-- To add a level, add a line to `SHAPES`. Shapes have to fit in 4x4x4 blocks and have at most 96 cells. No count can reach 10, because there is no picture for it.
+- The title is a film. `title.ts` plays the computer's games when you build, and `title.c` only shows the scenes. The rays and the floor move by changing what is on their tiles. All of it behind the cube has the same three colours, and an interrupt swaps two of them part way down the screen.
+- The debug menu: hold SELECT and press START on the title. It is one line at the bottom, with the level it makes above it. Up and down pick a setting (SHAPE, BACK, COLOUR or MINES), left and right change it, and A or START plays. MINES can be NORMAL, ALL or ONE, for a quick loss or win. SELECT and START together come back to it. Backgrounds that need too many tiles round a shape are left out.
+- To add a level, add a line to `SHAPES`, before `MINI`, which is the title's cube. Shapes have to fit in 4x4x4 blocks and have at most 96 cells. No count can reach 10, because there is no picture for it.
 
 ## Limits to watch
 
@@ -57,7 +66,8 @@ tools/player/         the emulator, and a page to play in a browser. Not ours: s
 - Tiles are full. The squares round a shape, where the background meets it, take turns in the last 20 places: each pose sends its own when the shape stops there. `convert.ts` stops with "too many tiles" and says how many each part needs. Stars and dots need the fewest.
 - The tiles of the rays go over some that a lost game never shows: lit cells, and dots for hidden numbers. The next game puts them back, with one dark frame. `convert.ts` finds those tiles and says how much room there is.
 - 40 sprites, and only ten on a line. Whatever matters most goes first.
-- All code has to be in the first 16 KB, since the rest is swapped in and out. `addbanks.ts` checks.
+- There are two places for code: the first 16 KB, which is always there, and bank 1 (`#pragma bank 1`), which goes away while another bank is swapped in. Code in bank 1 can call the first, but not anything there that swaps banks, except through `far.c`. The first is nearly full. `make` says how much room each has.
+- The cartridge has 128 banks, and a few are left. `convert.ts` says how many it fills, and there are two more for code.
 - A drawing may take two frames at most, and a turn 15. The tests check both.
 - Sprites, map and colours have to change in the same frame. Use `release_sprites()`, not `vsync()`, when new sprites are waiting.
 - The tests find variables by name, so ones they read can't be `static`.

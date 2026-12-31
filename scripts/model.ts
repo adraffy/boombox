@@ -31,6 +31,8 @@ export interface Board {
   exploding?: boolean; blink?: boolean; // blink is when the mines are white for a moment, before the burst
   burst?: number; // burst is which picture of the shape coming apart is on show, from 1, or 0 for none
   glow?: number;                       // how far the embers have dimmed: see tinted
+  mines?: number; back?: string;       // when they are not the level's own
+  menu?: [string, string];             // the line of the debug menu that is on show
 }
 export interface Shot { bg: string[][]; sprites: Sprite[]; dropped: number; look: Look; glow?: number; heat?: number; faces?: number[]; names?: Record<string, Colour> }
 interface TurnSquare { tx: number; ty: number; slots: number[]; sides: number[]; pixels: number[] }
@@ -185,6 +187,7 @@ export const RAYS = 'rays', RAY_COUNT = 12;
 const rayAt = (x: number, y: number) => Math.floor((Math.atan2(y + 0.5 - H / 2 - 8, x + 0.5 - W / 2) / Math.PI + 1) * RAY_COUNT + 0.5) % 2 === 1;
 // The 64 pixels of a square of a background.
 export function backArt(back: string, tx: number, ty: number): string {
+  if (back === 'none') return '.'.repeat(64);
   if (back === RAYS) return Array.from({ length: 64 }, (_, i) => (rayAt(tx * 8 + (i & 7), ty * 8 + (i >> 3)) ? 'o' : '.')).join('');
   const { tiles, at } = BACKDROPS[back], n = at(tx, ty);
   return n ? tiles[n - 1].split(' ').join('') : '.'.repeat(64);
@@ -229,7 +232,9 @@ export const SHAPES: Level[] = [
   { name: 'CROSS', back: 'stars', mines: 14, has: (x, y) => mid(x) || mid(y) },
   { name: 'TWIST', back: 'dots', mines: 15, has: (x, y, z) => corner(x, y, z) && (high(x) || high(y) || high(z)) },
   { name: 'PEAK', back: 'stars', mines: 14, has: (x, y, z) => x + y + z <= 5 },
+  { name: 'MINI', back: 'none', mines: 3, has: (x, y, z) => mid(x) && mid(y) && mid(z) }, // only for the title screen, and always last
 ];
+export const MINI = SHAPES.length - 1, LEVEL_COUNT = MINI; // how many levels there are to play
 export const CELLS = 96, NEAR = 10; // the most cells a shape has, and the most that touch one cell
 export const NORMALS = [[0, 0, 1], [0, 1, 0], [1, 0, 0], [0, 0, -1], [-1, 0, 0], [0, -1, 0]]; // top, left, right, and what is behind them
 export const add = (p: Vec, q: Vec, k = 1): Vec => p.map((v, i) => v + q[i] * k + 0), sum = (p: Vec) => p[0] + p[1] + p[2];
@@ -473,27 +478,28 @@ export const HIDDEN_AT = { col: 3, x: 2, y: 2 }; // its column on the bottom lin
 export const [READY, PLAY, WON, LOST] = [0, 1, 2, 3];
 export const [COVERED, FLAGGED, OPENED, HOLE] = [0, 1, 2, 3];
 const lookOf = ({ state, exploding }: Board): Look => (state === WON ? 'won' : state !== LOST ? null : exploding ? 'red' : 'embers'); // see tinted
-const backOf = (board: Board) => (lookOf(board) === 'embers' ? RAYS : SHAPES[board.shape].back);
+const backOf = (board: Board) => { const { back } = SHAPES[board.shape]; return back === 'none' ? back : lookOf(board) === 'embers' ? RAYS : board.back || back; };
+const minesOf = ({ shape, mines }: Board) => mines ?? SHAPES[shape].mines;
 export const poseOf = (board: Pick<Board, 'shape' | 'pose'>) => shapeOf(board.shape).poses[board.pose];
 
 // What a cell shows. isClose means it is next to the cursor, or under it.
-function contents({ state, mark, mine, count, nearOnly, blown, blink }: Board, id: number, isClose: boolean): CellLook {
+export function contents({ state, mark, mine, count, nearOnly, blown, blink }: Board, id: number, isClose: boolean): CellLook {
   if (mark[id] === HOLE) return { base: 'hole', picture: null };
   if (mark[id] === OPENED) return { base: 'open', picture: mine[id] ? (id === blown ? 'blast' : 'boom') : count[id] && nearOnly && state <= PLAY && !isClose ? 'dot' : count[id] || null };
   if (mark[id] === FLAGGED) return { base: 'covered', picture: state === LOST && !mine[id] ? 'cross' : 'flag' };
   return state === LOST && mine[id] ? { base: 'open', picture: blink ? 'boom' : 'mine' } : { base: 'covered', picture: null };
 }
 // How much of the shape was cleared, out of 100. Never quite all of it, since this is for a game that was lost.
-export function cleared({ shape, mark, mine }: Board) {
-  const all = mark.filter((m) => m !== HOLE).length - SHAPES[shape].mines, open = mark.filter((m, i) => m === OPENED && !mine[i]).length;
-  return Math.min(99, Math.floor((open * 100) / all));
+export function cleared(board: Board) {
+  const { mark, mine } = board, all = mark.filter((m) => m !== HOLE).length - minesOf(board), open = mark.filter((m, i) => m === OPENED && !mine[i]).length;
+  return all ? Math.min(99, Math.floor((open * 100) / all)) : 0;
 }
 const clearSquare = (bg: string[][], tx: number, ty: number) => { for (let i = 0; i < 64; i++) bg[ty * 8 + (i >> 3)][tx * 8 + (i & 7)] = D; };
 // The background, in every square that isFree. inks has the names of its colours.
 function writeBack(bg: string[][], back: string, isFree: (tx: number, ty: number) => boolean, inks = BACK_INK) {
   for (let ty = 0; ty < H / 8; ty++) for (let tx = 0; tx < W / 8; tx++) if (isFree(tx, ty)) [...backArt(back, tx, ty)].forEach((c, i) => { bg[ty * 8 + (i >> 3)][tx * 8 + (i & 7)] = inks[c]; });
 }
-const hasCells = (pose: Pose, tx: number, ty: number) => pose.map.slice(ty * 8, ty * 8 + 8).some((row) => row.slice(tx * 8, tx * 8 + 8).some((c) => c && c.p && c.q));
+export const hasCells = (pose: Pose, tx: number, ty: number) => pose.map.slice(ty * 8, ty * 8 + 8).some((row) => row.slice(tx * 8, tx * 8 + 8).some((c) => c && c.p && c.q));
 function writeSmall(bg: string[][], word: string[], col: number) {
   for (let t = 0; t * 8 < HIDDEN_AT.x + word[0].length; t++) clearSquare(bg, col + t, 17);
   word.forEach((row, v) => [...row].forEach((c, u) => { if (c === '#') bg[17 * 8 + HIDDEN_AT.y + v][col * 8 + HIDDEN_AT.x + u] = 'n1'; }));
@@ -504,10 +510,11 @@ function writeText(bg: string[][], s: string | number, col: number, row: number)
     FONT[ch]?.split(' ').forEach((r, y) => [...r].forEach((c, x) => { if (c === '#') bg[row * 8 + y][(col + k) * 8 + x + 1] = 'n1'; }));
   });
 }
-function writeTop(bg: string[][], { shape, mark, seconds }: Board, flag = 'n3') {
+function writeTop(bg: string[][], board: Board, flag = 'n3') {
+  const { mark, seconds } = board;
   clearSquare(bg, 1, 1);
   PICTURES.flag.split(' ').forEach((r, y) => [...r].forEach((c, x) => { if (c === 'o' || c === '#') bg[8 + y][9 + x] = c === 'o' ? 'Cl' : flag; }));
-  writeText(bg, SHAPES[shape].mines - mark.filter((m) => m === FLAGGED).length, 2, 1);
+  writeText(bg, minesOf(board) - mark.filter((m) => m === FLAGGED).length, 2, 1);
   writeText(bg, String(seconds).padStart(3, '0'), 16, 1);
 }
 function writeLost(bg: string[][], board: Board) {
@@ -517,7 +524,7 @@ function writeLost(bg: string[][], board: Board) {
   writeText(bg, 'START', 14, 17);
 }
 // The hardware shows only the first ten sprites on a line.
-function dropCrowded(sprites: Sprite[]) {
+export function dropCrowded(sprites: Sprite[]) {
   const line = Array(H + 16).fill(0);
   let dropped = 0;
   for (const s of sprites) for (let v = 0; v < 8; v++) if (++line[s.y + v] > 10) { const left = s.pixels.filter((p) => p[1] !== v); dropped += s.pixels.length - left.length; s.pixels = left; }
@@ -536,8 +543,9 @@ export function draw(board: Board): Shot {
     let { base, picture } = contents(board, view[s], close.has(view[s]));
     if (base === 'covered' && !picture && !over && s !== cursor && close.has(view[s])) base = 'lit';
     if (picture === 'blast' || s >= pose.full) picture = null; // no room for a picture on a cell that is partly covered
-    if (picture && !fitsBackground(pose, s, picture) && sprites.length < 40) { sprites.push(spritePicture(pose, s, picture)); picture = null; }
-    else if (picture && !fitsBackground(pose, s, picture) && !canOverflow(pose, s)) throw new Error(`ran out of sprites at slot ${s}`);
+    const fits = picture && fitsBackground(pose, s, picture);
+    if (picture && !fits && sprites.length < 40) { sprites.push(spritePicture(pose, s, picture)); picture = null; }
+    else if (picture && !fits && !canOverflow(pose, s)) throw new Error(`ran out of sprites at slot ${s}`);
     looks.push({ base, picture });
   }
   const bg = Array.from({ length: H }, (_, y) => Array.from({ length: W }, (_, x) => background(pose, x, y, (s) => looks[s])));
@@ -546,14 +554,15 @@ export function draw(board: Board): Shot {
   for (const [tx, ty] of pose.rim) rimSquare(pose, back, tx, ty).forEach((c, i) => { bg[ty * 8 + (i >> 3)][tx * 8 + (i & 7)] = c; });
   writeTop(bg, board);
   const inView = new Set(view.slice(0, pose.full)), behind = near[here].filter((c) => mark[c] !== HOLE && !inView.has(c)).length;
-  if (state === WON) writeText(bg, 'SOLVED', 1, 17);
+  if (board.menu) { writeText(bg, board.menu[0], 1, 17); writeText(bg, board.menu[1], 9, 17); }
+  else if (state === WON) writeText(bg, 'SOLVED', 1, 17);
   else if (state === LOST) writeLost(bg, board);
   else if (state === READY) writeText(bg, SHAPES[board.shape].name, 1, 17);
   else if (behind) {
     writeText(bg, `+${behind}`, 1, 17);
     writeSmall(bg, HIDDEN, HIDDEN_AT.col);
   }
-  if (state === READY || state === WON) writeText(bg, 'START', 14, 17);
+  if (!board.menu && (state === READY || state === WON)) writeText(bg, 'START', 14, 17);
   return { bg, ...dropCrowded(sprites), faces: facing.slice(0, 3), look: lookOf(board), glow: board.glow, names: isIdle ? { yellow: INK.idle } : undefined };
 }
 
@@ -597,21 +606,27 @@ export function burstSquare(kind: number, upper: number, lower: number): string[
   }
   return out;
 }
+export const halfAt = (tx: number, ty: number, upper: boolean) => `${tx},${ty},${upper}`;
+// What is in the halves of every square, once the blocks have moved.
+export function inHalves(pose: Pose, blocks: { block: Vec; to: Vec }[], looks: CellLook[]) {
+  const slots = (block: Vec) => [0, 1, 2].map((side) => pose.slotAt.get(add(block, NORMALS[side], 0.5).join())), grid = new Map<string, number>();
+  const thing = (slot: number | undefined, side: number) => thingOf(side, slot === undefined ? 2 : +(looks[slot].base !== 'covered'));
+  for (const { block, to } of blocks) {
+    const [x, y] = onScreen(to);
+    slots(block).forEach((slot, side) => { for (const { c, r, upper } of HALVES[side]) grid.set(halfAt(x / 8 - 2 + c, y / 8 - 2 + r, upper), thing(slot, side)); });
+  }
+  return { grid, slots, thing };
+}
+export const writeSquare = (bg: string[][], tx: number, ty: number, names: string[]) => names.forEach((c, i) => { bg[ty * 8 + (i >> 3)][tx * 8 + (i & 7)] = c; });
 // The blocks from back to front. Moving apart never changes which of two is in front.
 export const blocksOf = (pose: Pose) => [...pose.blocks].sort((a, b) => sum(a) - sum(b));
 function drawBurst(board: Board): Shot {
   const { view, blown, facing, burst } = board, pose = poseOf(board), step = burst! - 1, spread = SPREAD[BURST_ROWS[step]], hit = view.indexOf(blown), from = pose.faces[hit].block;
   const blocks = blocksOf(pose).map((block) => { const d = add(block, from, -1), to = block.map((v, i) => v + Math.sign(d[i]) * spread[Math.abs(d[i])]); return { block, to, ring: Math.max(...d.map(Math.abs)) }; });
-  const slots = (block: Vec) => [0, 1, 2].map((side) => pose.slotAt.get(add(block, NORMALS[side], 0.5).join())), looks = view.map((id) => contents(board, id, false));
-  const thing = (slot: number | undefined, side: number) => thingOf(side, slot === undefined ? 2 : +(looks[slot].base !== 'covered'));
-  const grid = new Map<string, number>(), at = (tx: number, ty: number, upper: boolean) => `${tx},${ty},${upper}`;
-  for (const { block, to } of blocks) {
-    const [x, y] = onScreen(to);
-    slots(block).forEach((slot, side) => { for (const { c, r, upper } of HALVES[side]) grid.set(at(x / 8 - 2 + c, y / 8 - 2 + r, upper), thing(slot, side)); });
-  }
+  const looks = view.map((id) => contents(board, id, false)), { grid, slots, thing } = inHalves(pose, blocks, looks);
   const bg: string[][] = Array.from({ length: H }, () => Array(W).fill(D));
-  writeBack(bg, SHAPES[board.shape].back, (_, ty) => ty < 2, { ...BACK_INK, '+': D, o: D }); // the top keeps its background, but only the stars show
-  for (let ty = 2; ty < H / 8; ty++) for (let tx = 0; tx < W / 8; tx++) burstSquare(kindOf(tx, ty), grid.get(at(tx, ty, true)) || 0, grid.get(at(tx, ty, false)) || 0).forEach((c, i) => { bg[ty * 8 + (i >> 3)][tx * 8 + (i & 7)] = c; });
+  writeBack(bg, board.back || SHAPES[board.shape].back, (_, ty) => ty < 2, { ...BACK_INK, '+': D, o: D }); // the top keeps its background, but only the stars show
+  for (let ty = 2; ty < H / 8; ty++) for (let tx = 0; tx < W / 8; tx++) writeSquare(bg, tx, ty, burstSquare(kindOf(tx, ty), grid.get(halfAt(tx, ty, true)) || 0, grid.get(halfAt(tx, ty, false)) || 0));
   writeTop(bg, board, 'in');
   writeLost(bg, board);
   const sprites = hit < pose.full ? [...cursorSprites(pose, hit), ...blastSprites(pose, hit)] : [];
@@ -619,7 +634,7 @@ function drawBurst(board: Board): Shot {
   for (const { block, to, ring } of blocks) slots(block).forEach((slot, side) => {
     if (slot === undefined || slot >= pose.full || looks[slot].picture !== 'mine') return;
     const [x, y] = onScreen(to), [was, wasY] = onScreen(block), [c, r, upper] = [[1, 0, false], [0, 2, true], [3, 2, false]][side] as [number, number, boolean], tx = x / 8 - 2 + c, ty = y / 8 - 2 + r;
-    if (tx < 0 || tx > 19 || ty < 2 || ty > 16 || grid.get(at(tx, ty, upper)) !== thing(slot, side)) return;
+    if (tx < 0 || tx > 19 || ty < 2 || ty > 16 || grid.get(halfAt(tx, ty, upper)) !== thing(slot, side)) return;
     const picture = spritePicture(pose, slot, step < BURST_OUT && ring === burst ? 'boom' : 'mine');
     sprites.push({ ...picture, x: picture.x + x - was, y: picture.y + y - wasY });
   });
@@ -741,6 +756,10 @@ export function turned<B extends Pick<Board, 'shape' | 'pose' | 'view' | 'facing
   const pose = poseOf(board);
   return { ...board, pose: pose.next[turn], view: pose.from[turn].map((s) => board.view[s]), facing: TURN_FACES[turn].map((side) => board.facing[side]) };
 }
+
+// Every way to hold a cube, as the face on each side: the first is how a game starts.
+export const WAYS = [[0, 1, 2, 3, 4, 5]];
+for (const way of WAYS) for (const sides of TURN_FACES) { const to = sides.map((side) => way[side]); if (!WAYS.some((w) => w.join() === to.join())) WAYS.push(to); }
 
 /* The screen at step 0, 1 or 2 of a turn. board is as it was before the turn. */
 export function drawTurn(board: Board, turn: number, step: number): Shot {

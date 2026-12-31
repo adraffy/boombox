@@ -6,6 +6,7 @@
  * SELECT hides the numbers that are not next to the cursor.
  * Once a game is over the D-pad turns the shape without B.
  * START deals again when a game is over, and goes to the next level before one begins. With B held, to the last one.
+ * The game starts on the title screen, in title.c. SELECT and START there open a menu for testing, in debug.c.
  *
  * Every shape but the plain cube can stand in several ways, or poses. A slot is a place in a pose, and
  * view[slot] is the cell there. Turning changes the pose and the view. The tables come from scripts/model.ts.
@@ -22,7 +23,6 @@
 #define BLINKS       2
 #define GLOW_FRAMES  9    /* for each step as the embers dim and brighten */
 
-#define NONE 255
 #define BLAST_TILE FIRST_PART     /* in bank 1, just past the turning shape's tiles */
 enum { LOOK_COVERED, LOOK_LIT, LOOK_OPEN, LOOK_HOLE };   /* a picture's look is LOOK_PICTURE plus its number */
 
@@ -35,7 +35,8 @@ uint16_t seconds;
 uint8_t view[CELLS], facing[6];
 uint8_t mark[CELLS], mine[CELLS], count[CELLS];   /* by cell, not by slot */
 uint8_t frames_to_draw, busy;
-uint8_t shape, cells, mines;
+uint8_t shape, cells, mines, level_back;
+uint8_t debug, menu;              /* whether the debug menu has been opened, and whether it is on show */
 uint8_t exploding;                /* when you have just hit a mine, until the burst is over */
 uint8_t blink;                    /* when the mines are white for a moment, before the burst */
 uint8_t glow, heat = HEATS;       /* see game.h */
@@ -44,7 +45,8 @@ uint8_t near[CELLS * NEAR];       /* the cells that touch each cell, then NONE *
 uint8_t pose_number, pose_bank;
 const pose_t *pose;
 
-static uint8_t keys, pressed, released, held_for;
+uint8_t keys, pressed, released;
+static uint8_t held_for;
 static uint8_t pressed_with_b;    /* whether B was down when a direction was pressed */
 static uint8_t turned;            /* whether the shape turned since B went down */
 static uint16_t second_started;
@@ -100,7 +102,7 @@ static uint8_t *bottom_tiles_of(uint8_t *to, const uint8_t *tiles, uint8_t n) {
     return to;
 }
 
-static void bottom_text(uint8_t x, const char *s) {
+void bottom_text(uint8_t x, const char *s) {
     uint8_t *to = BOTTOM_LINE + x;
     for (; *s && *s != ' '; s++) to = bottom_tile(to, font_index[(uint8_t)(*s - ' ')]);
 }
@@ -154,27 +156,33 @@ static void draw_seconds(void) {
 
 /* The mines left and the clock. */
 void draw_top(void) {
-    uint8_t left = mines - flags, which = screen == (uint8_t *)0x9C00;
+    uint8_t left = mines - flags, tens = left / 10, which = screen == (uint8_t *)0x9C00;
     if (back_on[which] != back) {
         fill_top();
         back_on[which] = back;
     }
-    put_tile(2, 1, font_index['0' - ' ' + (left > 9 ? 1 : left)]);
-    put_tile(3, 1, left > 9 ? font_index['0' - ' ' + left - 10] : back_gap);
+    put_tile(2, 1, font_index['0' - ' ' + (tens ? tens : left)]);
+    put_tile(3, 1, tens ? font_index['0' - ' ' + left % 10] : back_gap);
     draw_seconds();
 }
 
 static uint8_t behind;            /* how many cells next to the cursor's are out of view */
 
 void draw_bottom(void) {
-    uint8_t *to = BOTTOM_LINE + 1, percent;
+    uint8_t *to = BOTTOM_LINE + 1, percent = 0;
+    if (menu) {
+        SWITCH_ROM(CODE_BANK);
+        draw_menu();
+        SWITCH_ROM(pose_bank);
+        return;
+    }
     if (state >= STATE_WON) {
         bottom_text(14, "START");
         if (state == STATE_WON) {
             bottom_text(1, "SOLVED");
             return;
         }
-        percent = (uint16_t)(uint8_t)(safe_total - safe_left) * 100 / safe_total;
+        if (safe_total) percent = (uint16_t)(uint8_t)(safe_total - safe_left) * 100 / safe_total;
         if (percent > 99) percent = 99;
         if (percent > 9) to = bottom_tile(to, font_index['0' - ' ' + percent / 10]);
         to = bottom_tile(to, font_index['0' - ' ' + percent % 10]);
@@ -456,7 +464,7 @@ static void swap_tiles(void) {
 
 /* Draws everything on the hidden map, then swaps maps, sprites and colours together. */
 static void show(void) {
-    uint8_t began = (uint8_t)sys_time, wanted = state == STATE_LOST && !exploding ? BACK_RAYS : shapes[shape].back, new_tiles, look;
+    uint8_t began = (uint8_t)sys_time, wanted = state == STATE_LOST && !exploding ? BACK_RAYS : level_back, new_tiles, look;
     DISABLE_OAM_DMA;              /* keep the old sprites on show until the new picture is ready */
     if (back != wanted) {
         set_back(wanted);
@@ -600,6 +608,10 @@ static uint8_t any_cell(void) {
 static void lay_mines(uint8_t first) {
     uint8_t left = mines, id, i;
     const uint8_t *n;
+    if (!safe_total) {                      /* the debug menu can ask for nothing but mines */
+        for (id = 0; id < cells; id++) mine[id] = mark[id] != HOLE;
+        return;
+    }
     initrand(((uint16_t)DIV_REG << 8) ^ sys_time);
     while (left) {
         id = any_cell();
@@ -652,11 +664,9 @@ static void new_game(void) {
     uint8_t i;
     cells = it->cells;
     mines = it->mines;
-    set_back(it->back);
+    level_back = it->back;
     SWITCH_ROM(it->near_bank);
     memcpy(near, it->near, (uint16_t)cells * NEAR);
-    set_pose(0);
-    clear_map();
     memset(mark, COVERED, CELLS);
     memset(mine, 0, CELLS);
     memset(count, 0, CELLS);
@@ -669,7 +679,14 @@ static void new_game(void) {
     for (i = 0; i < CELLS; i++) view[i] = i;
     for (i = 0; i < 6; i++) facing[i] = i;
     make_holes(it->gone, it->holes);
+    if (debug) {
+        SWITCH_ROM(CODE_BANK);
+        debug_level();
+    }
     safe_total = safe_left;
+    set_pose(0);
+    set_back(level_back);
+    clear_map();
     for (cursor = 10; mark[cursor] == HOLE; ) cursor++;
 }
 
@@ -783,14 +800,21 @@ void main(void) {
     DISPLAY_OFF;
     sound_init();
     SWITCH_ROM(TILE_BANK);
-    set_bkg_data(0, 128, bg_tiles);
-    set_bkg_data(128, 128, bg_tiles + 128 * 16);
     set_sprite_data(0, SPRITE_TILE_COUNT, sprite_tiles);
     VBK_REG = 1;
     set_sprite_data(BLAST_TILE, BLAST_TILE_COUNT, blast_tiles);
+    VBK_REG = 0;
+    SWITCH_ROM(CODE_BANK);
+    start_debug();
+    debug = menu = show_title() != 0;
+
+    /* The title used all the rest of video memory. The screen is dark while this puts the game's tiles there. */
+    SWITCH_ROM(TILE_BANK);
+    set_bkg_data(0, 128, bg_tiles);
+    set_bkg_data(128, 128, bg_tiles + 128 * 16);
+    VBK_REG = 1;
     set_bkg_data(MORE_FIRST, MORE_TILE_COUNT, more_tiles);
     VBK_REG = 0;
-    set_sprite_palette(0, 8, sprite_colours);
     for (map = 0; map < 2; map++) {
         screen = map ? (uint8_t *)0x9C00 : (uint8_t *)0x9800;
         VBK_REG = VBK_ATTRIBUTES;
@@ -802,12 +826,6 @@ void main(void) {
         put_tile(1, 1, ICON_FLAG);
     }
     new_game();
-    SPRITES_8x8;
-    SHOW_BKG;
-    SHOW_SPRITES;
-    make_colours(0);
-    set_bkg_palette(0, 8, colours);
-    DISPLAY_ON;
     show();
 
     for (;;) {
@@ -828,6 +846,18 @@ void main(void) {
         gone = released;
         direction = direction_now();
         pressed = released = 0;
+        if (menu) {
+            if (direction != NONE) {
+                SWITCH_ROM(CODE_BANK);
+                change_debug(direction);
+                new_game();
+                show();
+            } else if (fresh & (J_A | J_START)) {
+                menu = 0;
+                show();
+            }
+            continue;
+        }
         if (fresh & J_B) turned = 0;
         if (direction != NONE) {
             if (pressed_with_b || state >= STATE_WON) {
@@ -853,7 +883,10 @@ void main(void) {
                 changed = 1;
             }
         }
-        if ((fresh & J_START) && state != STATE_PLAY) {
+        if ((fresh & J_START) && debug && (keys & J_SELECT)) {
+            menu = changed = 1;
+            new_game();
+        } else if ((fresh & J_START) && state != STATE_PLAY) {
             if (state == STATE_READY) {
                 if (keys & J_B) {
                     shape = (shape ? shape : SHAPE_COUNT) - 1;

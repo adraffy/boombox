@@ -1,11 +1,16 @@
 // Turns model.ts into data for the Game Boy, in build:
 // - art.c and art.h: small tables that go with the code
+// - art1.c: small tables for the code in the second 16 KB, which is bank 1
 // - banks.bin: everything big, in 16 KB parts ("banks") that the cartridge can swap in one at a time.
 //   addbanks.ts puts it in the finished game. Compiling this much data would take minutes.
 import { writeFileSync, mkdirSync } from 'node:fs';
 import * as model from './model.ts';
 import type { Colour, Picture, Pose } from './model.ts';
-import { BG_PALETTES, CELLS, D, FONT, NEAR, PICTURE_NAMES, SHAPES, SPRITE_PALETTES, TURN_STEPS } from './model.ts';
+import { BG_PALETTES, CELLS, D, FONT, LEVEL_COUNT, NEAR, PICTURE_NAMES, SPRITE_PALETTES, TURN_STEPS } from './model.ts';
+import * as title from './title.ts';
+import { titleData } from './titledata.ts';
+
+const SHAPES = model.SHAPES.slice(0, LEVEL_COUNT); // the title's cube is not one of the levels
 
 const outDir = process.argv.at(-1)!;
 const rgb = ([r, g, b]: Colour) => r | (g << 5) | (b << 10);
@@ -14,12 +19,12 @@ const sum = (list: number[]) => list.reduce((a, b) => a + b, 0);
 const fill = <T>(list: T[], length: number, value: T): T[] => [...list, ...Array(length - list.length).fill(value)];
 
 /* ---- Banks ---- */
-const BANK_BYTES = 0x4000, banks: Bank[] = [];
+const BANK_BYTES = 0x4000, CODE_BANK = 1, banks: Bank[] = []; // these come after the bank with code in it
 class Bank {
   number: number;
   bytes: number[] = [];
   known = new Map<string, number>();
-  constructor() { this.number = banks.push(this); }
+  constructor() { this.number = CODE_BANK + banks.push(this); }
   // Adds data and says where it is. Data that is there already is not added again.
   // align is for data that has to start at a multiple of a number: the hardware copy needs 16.
   put(data: number[], align = 1): number {
@@ -148,7 +153,7 @@ const poseRays = poses.map((pose) => {
   });
   return { squares, tiles: own };
 });
-const poseRims = poses.map((pose) => model.BACK_NAMES.map((back) => (SHAPES.some((s, i) => s.back === back && shapes[i].poses.includes(pose)) ? rimOf(pose, back) : null)));
+const poseRims = poses.map((pose) => model.BACK_NAMES.map((back): ReturnType<typeof rimOf> | null => rimOf(pose, back)));
 
 /* ---- Sprites ---- */
 const spriteTile = (pixels: number[][]) => {
@@ -195,7 +200,15 @@ const MORE_FIRST = 58, leaningFirst = 256 - leaning.length, shapeTiles = tiles.l
 const place = (tile: number) => (tile < textTiles ? 128 + tile : tile - textTiles < 128 ? tile - textTiles : tile < leaningFirst ? tile : MORE_FIRST + tile - leaningFirst);
 const isMore = (tile: number) => tile >= leaningFirst, more = tiles.slice(leaningFirst);
 console.log(`boombox: ${textTiles} text tiles, ${shapeTiles} for the shapes, ${sprites.length} + ${leaning.length} + ${blastTiles.length} for sprites, ${more.length} in the spare place`);
-const RIM_FIRST = MORE_FIRST + more.length, RIM_TILES = Math.max(...poseRims.flat().map((r) => r?.tiles.length || 0));
+const RIM_FIRST = MORE_FIRST + more.length;
+// The debug menu can put any background behind any shape, as long as there is room for it. This says which, as a bit for each.
+const backsOf = different.map((s) => {
+  const rims = s.poses.map((p) => poseRims[poses.indexOf(p)]), fits = model.BACK_NAMES.map((name, b) => shapes.some((g, i) => g === s && SHAPES[i].back === name) || rims.every((r) => r[b]!.tiles.length <= 128 - RIM_FIRST));
+  for (const r of rims) fits.forEach((fit, b) => { if (!fit) r[b] = null; });
+  return fits.reduce((n, fit, b) => n | (+fit << b), 0);
+});
+const RIM_TILES = Math.max(...poseRims.flat().map((r) => r?.tiles.length || 0));
+console.log(`boombox: backgrounds that fit each shape: ${backsOf.map((n) => n.toString(2).padStart(model.BACK_NAMES.length, '0')).join(' ')}`);
 console.log(`boombox: up to ${RIM_TILES} for the squares round a shape, and room for ${128 - RIM_FIRST}`);
 // The squares where the rays meet the shape go in the usual place for those, and any that do not fit go after the rays.
 const RIM_ROOM = 128 - RIM_FIRST, RAY_FIRST = 128 + textTiles, RIM_MORE_FIRST = RAY_FIRST + rayArt.length, RAY_RIM_TILES = Math.max(...poseRays.map((r) => r.tiles.length));
@@ -319,6 +332,8 @@ const rayPlaces = rayMap.map((t) => RAY_FIRST + (rayNumber.get(t.tile) ?? 0)), r
 backs.push([...[rayPlaces.slice(64), rayColours.slice(64), rayPlaces.slice(0, 64), rayColours.slice(0, 64)].map((data) => backBank.put(data)), 0]); // these tiles are sent in another way
 const nearAt = different.map((s) => { const data = s.near.flatMap((n) => fill(n, NEAR, 255)); const to = first.bytes.length + data.length > BANK_BYTES ? bank! : first; return { bank: to.number, at: to.put(data) }; });
 
+const titles = titleData({ newBank: () => new Bank(), size: BANK_BYTES, bytes, rgb, sprites, blastTiles, blastFirst: FIRST_PART });
+
 /* ---- Output ---- */
 const arrays: [type: string, name: string, data: (number | string)[]][] = [], put = (name: string, data: (number | string)[], type = 'uint8_t') => arrays.push([type, name, data]);
 const faces = [0, 1, 2, 3, 4, 5], plans = [0, 1, 2].flatMap((axis) => Array.from({ length: TURN_STEPS }, (_, i) => model.turnPlan(axis, i + 1)));
@@ -350,7 +365,12 @@ put('poses', poseAt.map((p) => `{${p.bank},(const pose_t *)${p.at}}`), 'pose_at_
 const gone: number[] = [], goneAt = SHAPES.map((_, i) => gone.push(...model.goneFrom(i), 255) - model.goneFrom(i).length - 1);
 put('gone', gone); // for each level, the cells that are always missing, then 255
 put('backdrops', backs.map((to) => `{${to.map((at) => `(const uint8_t *)${at}`)}}`), 'backdrop_t');
-put('shapes', SHAPES.map((s, i) => { const d = different.indexOf(shapes[i]); return `{"${s.name.padEnd(7)}",${s.mines},${s.holes || 0},${model.BACK_NAMES.indexOf(s.back)},gone+${goneAt[i]},${shapes[i].cells},${sum(different.slice(0, d).map((g) => g.poses.length))},${nearAt[d].bank},(const uint8_t *)${nearAt[d].at}}`; }), 'shape_t');
+put('shapes', SHAPES.map((s, i) => { const d = different.indexOf(shapes[i]); return `{"${s.name.padEnd(7)}",${s.mines},${s.holes || 0},${model.BACK_NAMES.indexOf(s.back)},${backsOf[d]},gone+${goneAt[i]},${shapes[i].cells},${sum(different.slice(0, d).map((g) => g.poses.length))},${nearAt[d].bank},(const uint8_t *)${nearAt[d].at}}`; }), 'shape_t');
+
+const places = (list: { bank: number; at: number }[]) => list.map(({ bank, at }) => `{${bank},(const uint8_t *)${at}}`);
+const farArrays: typeof arrays = [['far_t', 'title_scenes', places(titles.film)], ['far_t', 'title_rays', places(titles.rays)], ['far_t', 'title_floors', places(titles.floor)], ['far_t', 'title_fixed', places(titles.fixed)],
+  ['far_t', 'title_maps', places(titles.maps)], ['uint16_t', 'title_tones', titles.tones],
+  ['char', 'back_names', model.BACK_NAMES.flatMap((n) => [...n.toUpperCase().padEnd(8)].map((c) => `'${c}'`))], ['uint8_t', 'ways', model.WAYS.flat()]]; // both for debug.c // maps: tiles then colours, without the line round the cube and then with it
 
 const defines = { TILE_BLANK: place(0), SPRITE_TILE_COUNT: sprites.length, BLAST_TILE_COUNT: blastTiles.length, MORE_FIRST, MORE_TILE_COUNT: more.length + 1, TILE_BANK: first.number,
   CELLS, NEAR, NEAR_LEFT: model.NEAR_LEFT, SHAPE_COUNT: SHAPES.length, PICTURE_COUNT: PICTURE_NAMES.length, LOOK_PICTURE: BASES.length - 1,
@@ -362,6 +382,8 @@ const defines = { TILE_BLANK: place(0), SPRITE_TILE_COUNT: sprites.length, BLAST
   GLOWS: model.GLOWS, RED_SPRITE, BURST_PICTURES: model.BURST_ROWS.length, BURST_OUT: model.BURST_OUT, SPARKS: model.SPARKS.length, BURST_TILE_COUNT: burst.count, BLOCKS: Math.max(...poses.map((p) => p.blocks.length)),
   BACK_BANK: backBank.number, BACK_RAYS: model.BACK_NAMES.length, RAY_FIRST, RAY_TILE_COUNT: rayArt.length, RAYS_IN_ALL, RIM_ROOM, RIM_MORE_FIRST,
   BACK_WON: rgb(model.WON_BACK),
+  CODE_BANK, WAYS: model.WAYS.length, ...titles.defines, FLOOR_STEPS: title.FLOOR_STEPS, FLOOR_FRAMES: title.FLOOR_FRAMES, RAY_STEPS: title.RAY_STEPS, RAY_FRAMES: title.RAY_FRAMES, TONE_STEPS: title.TONE_STEPS, TONE_FRAMES: title.TONE_FRAMES,
+  PRESS_ON: title.PRESS_ON, PRESS_OFF: title.PRESS_OFF, COLOUR_SHADOW: rgb(title.SHADOW),
   ...Object.fromEntries(model.TURNS.map((t, i) => [t, i])) };
 mkdirSync(outDir, { recursive: true });
 writeFileSync(`${outDir}/art.h`, `/* Generated from scripts/model.ts. Do not edit. */
@@ -399,11 +421,19 @@ typedef struct {
 } pose_t;
 typedef struct { uint8_t bank; const pose_t *pose; } pose_at_t;
 typedef struct { const uint8_t *map, *colours, *top, *top_colours, *tiles; } backdrop_t;
-typedef struct { char name[8]; uint8_t mines, holes, back; const uint8_t *gone; uint8_t cells, first_pose, near_bank; const uint8_t *near; } shape_t;
+typedef struct { char name[8]; uint8_t mines, holes, back, backs; const uint8_t *gone; uint8_t cells, first_pose, near_bank; const uint8_t *near; } shape_t;
+typedef struct { uint8_t bank; const uint8_t *at; } far_t;     /* something in another bank */
+/* One moment of the computer's game on the title. After this come the addresses of its tiles, then the squares, each with how far it
+ * is past the last one, its tile and its colours, and then the sprites. */
+typedef struct { uint8_t frames, whole, tile_count, square_count, sprite_count; uint16_t colours[28]; } scene_t;
 ${arrays.map(([type, name]) => `extern const ${type} ${name}[];`).join('\n')}
+/* These are in CODE_BANK. */
+${farArrays.map(([type, name]) => `extern const ${type} ${name}[];`).join('\n')}
 #endif
 `);
-writeFileSync(`${outDir}/art.c`, `/* Generated from scripts/model.ts. Do not edit. */\n#include "art.h"\n${arrays.map(([type, name, data]) =>
-  `const ${type} ${name}[] = {\n${data.map((v, i) => `${v},${i % 24 === 23 ? '\n' : ''}`).join('')}};\n`).join('')}`);
+const written = (list: typeof arrays) => list.map(([type, name, data]) =>
+  `const ${type} ${name}[] = {\n${data.map((v, i) => `${v},${i % 24 === 23 ? '\n' : ''}`).join('')}};\n`).join('');
+writeFileSync(`${outDir}/art.c`, `/* Generated from scripts/model.ts. Do not edit. */\n#include "art.h"\n${written(arrays)}`);
+writeFileSync(`${outDir}/art1.c`, `/* Generated from scripts/title.ts. Do not edit. */\n#pragma bank ${CODE_BANK}\n#include "art.h"\n${written(farArrays)}`);
 writeFileSync(`${outDir}/banks.bin`, Buffer.concat(banks.map((b) => Buffer.from(fill(b.bytes, BANK_BYTES, 0)))));
 console.log(`boombox: ${poses.length} poses, ${turning.length} turning pictures, ${banks.length} banks, ${Math.round(sum(banks.map((b) => b.bytes.length)) / 1024)} KB`);

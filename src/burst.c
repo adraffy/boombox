@@ -18,7 +18,8 @@
 
 uint8_t burst;                          /* which picture is on show, from 1, or 0 */
 static uint8_t things[BLOCKS * 3];      /* what is on the top, left and right of each block */
-static uint8_t mine_slot[MAX_SPRITES], mine_block[MAX_SPRITES], mine_count;     /* the mines you can see */
+#define MOST_MINES 48                   /* every cell you can see, if the debug menu asked for it */
+static uint8_t mine_slot[MOST_MINES], mine_block[MOST_MINES], mine_count;     /* the mines you can see */
 static uint8_t from[3];                 /* where the block with the mine you hit is */
 static uint8_t hit_slot;
 static palette_color_t burst_palettes[32];
@@ -39,7 +40,7 @@ void start_burst(void) {
             }
             picture = picture_in(view[slot], 0);
             *thing++ = side * 3 + 1 + open_here;
-            if (picture == PIC_MINE && slot < pose->full && mine_count < MAX_SPRITES) {
+            if (picture == PIC_MINE && slot < pose->full && mine_count < MOST_MINES) {
                 mine_slot[mine_count] = slot;
                 mine_block[mine_count++] = i;
             }

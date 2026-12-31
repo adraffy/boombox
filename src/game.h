@@ -8,6 +8,7 @@
 #include "art.h"
 
 #define MAX_SPRITES 40
+#define NONE 255
 
 /* Fixed memory. The hardware copy needs addresses that are a multiple of 16.
  * Maps are 16 rows of 32, for rows 2 to 17 of the screen: only the first 20 of each row show. */
@@ -31,11 +32,16 @@ extern uint8_t glow;                /* after a loss, how far the embers have dim
 extern uint8_t heat;                /* and how far the colours have got from red to embers, out of HEATS */
 extern uint8_t burst;               /* burst.c */
 extern palette_color_t sprite_now[32];
+extern uint8_t near[CELLS * NEAR];  /* the cells that touch each cell */
+extern uint8_t keys, pressed, released, busy;
+extern uint8_t shape, mines, safe_left;
+extern uint8_t level_back;          /* the level's background */
 
 uint8_t picture_in(uint8_t id, uint8_t is_close);  /* the picture a cell shows, or 0 */
 uint8_t *hidden_screen(void);
 void draw_top(void);
 void draw_bottom(void);
+void bottom_text(uint8_t x, const char *s);        /* up to a space */
 uint8_t side_of(uint8_t slot);      /* 0 top, 1 left, 2 right */
 OAM_item_t *place_blast(OAM_item_t *obj);          /* the mine you hit, with the cursor on it, if it is in view */
 void fill_back(uint8_t *attrs);     /* fills MAP_TILES with the background, and attrs with its colours. It swaps in another bank */
@@ -53,4 +59,16 @@ void play_turn(uint8_t which);
 /* Shows the shape coming apart after you hit a mine, one picture at a time: 1 to BURST_PICTURES. */
 void start_burst(void);
 void draw_burst(uint8_t n);
+
+/* Swap in CODE_BANK before calling these. show_title says whether SELECT was down when START was pressed. The rest are in debug.c. */
+uint8_t show_title(void);
+void start_debug(void);
+void change_debug(uint8_t direction);
+void debug_level(void);
+void draw_menu(void);
+
+/* far.c, for the code in CODE_BANK: copies to memory, sends to video memory, and copies tiles from all over a bank to TURN_TILES. */
+void far_copy(uint8_t bank, void *to, const void *from, uint16_t n);
+void far_send(uint8_t rom_bank, uint8_t bank, uint8_t *to, const uint8_t *from, uint8_t blocks);
+void far_tiles(uint8_t bank, const uint8_t **list, uint8_t n);
 #endif

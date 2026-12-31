@@ -14,13 +14,13 @@ SRC := $(sort $(wildcard src/*.c src/*.s))
 
 all: $(ROM)
 
-build/art.c: scripts/convert.ts scripts/model.ts
+build/art.c: scripts/convert.ts scripts/model.ts scripts/title.ts scripts/titledata.ts
 	$(BUN) scripts/convert.ts build
 
 # -yC: Game Boy Color only.  -yt0x19: MBC5 cartridge.  -yoA: as big as it needs to be.
 # Most of the pictures go in after compiling. See scripts/convert.ts.
 $(ROM): $(SRC) $(wildcard src/*.h) build/art.c scripts/addbanks.ts Makefile
-	$(GBDK)/bin/lcc -Isrc -Ibuild -Wl-j -Wm-yC -Wm-yt0x19 -Wm-yoA -Wm-yn"BOOMBOX" -o $@ $(SRC) build/art.c
+	$(GBDK)/bin/lcc -Isrc -Ibuild -Wl-j -Wm-yC -Wm-yt0x19 -Wm-yoA -Wm-yn"BOOMBOX" -o $@ $(SRC) build/art.c build/art1.c
 	$(BUN) scripts/addbanks.ts $(ROM) build/banks.bin
 
 test: $(ROM)
