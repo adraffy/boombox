@@ -692,7 +692,7 @@ const edged = (art: string) => { const rows = ['.'.repeat(8), ...art.split(' ').
 export const ARROWS = ['..##.. .####. ##..## ..##.. ..##.. ..##..', '..#### ....## ...#.# ..#..# .#.... #.....', '..##.. ..##.. ###### ###### ..##.. ..##..'].map(edged); // straight, slanted, and the D-pad
 const FLIP_X = 0x20, FLIP_Y = 0x40; // these and the slanted one, for up, down, left and right on the top, the left and the right
 export const ARROW_WAYS = [[1, 1 | FLIP_X | FLIP_Y, 1 | FLIP_X, 1 | FLIP_Y], [0, FLIP_Y, 1 | FLIP_X, 1 | FLIP_Y], [0, FLIP_Y, 1 | FLIP_X | FLIP_Y, 1]];
-export const ARROW_PLACES: [x: number, y: number][] = [[141, 18], [141, 34], [133, 26], [149, 26], [141, 26]]; // the D-pad is last
+export const ARROW_PLACES: [x: number, y: number][] = [[11, 18], [11, 34], [3, 26], [19, 26], [11, 26]]; // the D-pad is last
 export const ARROW_INK = 5; // the colour of this number
 function arrowSprites(side: number, theme: number): Sprite[] {
   return ARROW_PLACES.map(([x, y], i) => {

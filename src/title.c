@@ -11,6 +11,7 @@
 #pragma bank 1
 #include <gb/isr.h>
 #include "game.h"
+#include "sound.h"
 
 /* What is on show. These are not static so the playtest can find them. */
 uint8_t title_floor, title_ray, title_tone, title_press, title_scene;
@@ -192,6 +193,7 @@ uint8_t show_title(void) {
         }
     } while (!(pressed & J_START));
 
+    play(SOUND_START);
     busy = 1;                           /* until the game is ready */
     vsync();
     set_interrupts(VBL_IFLAG);

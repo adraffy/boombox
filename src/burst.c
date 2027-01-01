@@ -154,5 +154,5 @@ void draw_burst(uint8_t n) {
     send_palettes(SPRITE_COLOURS, sprite_now);
     burst = n;
     read_keys();
-    if (went_off) sfx_blast();
+    if (n == 1 || went_off) play(SOUND_BOOM);
 }

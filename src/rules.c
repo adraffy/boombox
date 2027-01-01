@@ -147,16 +147,20 @@ static void win(void) {
     state = STATE_WON;
     flags = mines;
     for (i = 0; i < cells; i++) if (mine[i]) mark[i] = FLAGGED;
-    sfx_won();
+    play(SOUND_SOLVED);
     if (level == FREE) return;
     first_time = best[level] == NOT_SOLVED;
     new_best = first_time || (limit ? seconds > best[level] : seconds < best[level]);
-    if (new_best) best[level] = seconds;
+    if (new_best) {
+        best[level] = seconds;
+        play(SOUND_BEST);
+    }
 }
 
 void open_cell(void) BANKED {
     uint8_t id = view[cursor], i, found = 0, before = safe_left;
     const uint8_t *n;
+    if (mark[id] == FLAGGED) play(SOUND_NO);
     if (mark[id] == FLAGGED || mark[id] == HOLE) return;
     if (mark[id] == COVERED) {
         if (state == STATE_READY) {
@@ -168,14 +172,18 @@ void open_cell(void) BANKED {
     } else {
         n = near_of(id);
         for (i = NEAR; i && *n != NONE; i--, n++) if (mark[*n] == FLAGGED) found++;
-        if (!count[id] || found != count[id]) return;
+        if (!count[id]) return;
+        if (found != count[id]) {
+            play(SOUND_NO);
+            return;
+        }
         uncover_round(id);
     }
     while (waiting_count) uncover_round(waiting[--waiting_count]);
 
-    if (state == STATE_LOST) sfx_boom();
+    if (state == STATE_LOST) play(SOUND_HIT);
     else if (!safe_left) win();
-    else if (safe_left != before) sfx_open();
+    else if (safe_left != before) play(before - safe_left > 4 ? SOUND_OPEN_MANY : SOUND_OPEN);
 }
 
 /* When a bonus level runs out of time, a mine goes off by itself: one without a flag if there is one, and one you can see if there
@@ -192,7 +200,7 @@ void time_up(void) BANKED {
     mark[id] = OPENED;
     blown = id;
     state = STATE_LOST;
-    sfx_boom();
+    play(SOUND_HIT);
 }
 
 void toggle_flag(void) BANKED {
@@ -200,13 +208,16 @@ void toggle_flag(void) BANKED {
     if (mark[id] == FLAGGED) {
         mark[id] = COVERED;
         flags--;
-    } else if (mark[id] == COVERED && flags < mines) {
+        play(SOUND_UNFLAG);
+    } else if (mark[id] == COVERED) {
+        if (flags == mines) {
+            play(SOUND_NO);
+            return;
+        }
         mark[id] = FLAGGED;
         flags++;
-    } else {
-        return;
+        play(SOUND_FLAG);
     }
-    sfx_flag();
 }
 
 /* ---- Levels ---- */

@@ -75,7 +75,7 @@ void show_cheer(uint8_t n) BANKED {
     send(VBK_ATTRIBUTES, (uint8_t *)0x9800, MAP_TILES, ROWS_18 / 16);
     LCDC_REG &= ~(LCDCF_BG9C00 | LCDCF_BG8000);
     set_sprite_palette(0, 4, fire_colours);
-    sfx_won();
+    play(n == WORLDS ? SOUND_END : SOUND_WORLD);
     pressed = released = 0;
     for (cheer_step = FIRE_STEPS - 1; !(pressed & J_START); ) {
         i = cheer_step == FIRE_STEPS - 1 ? 0 : cheer_step + 1;
@@ -89,7 +89,7 @@ void show_cheer(uint8_t n) BANKED {
         }
         cheer_step = i;
         busy = 0;
-        if (i && i % FIRE_EVERY == 0) sfx_pop();
+        if (i && i % FIRE_EVERY == 0) play(SOUND_POP);
         for (i = FIRE_FRAMES; i; i--) {
             read_keys();
             if (i > 1) vsync();

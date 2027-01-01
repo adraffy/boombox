@@ -37,6 +37,8 @@ class Bank {
   }
 }
 const word = (n: number) => [n & 255, n >> 8];
+// For the list of what takes the space, which is printed at the end. Each part is the banks that were made since the last one.
+const parts: { name: string; banks: Bank[] }[] = [], endPart = (name: string) => { const from = sum(parts.map((p) => p.banks.length)); parts.push({ name, banks: banks.slice(from) }); };
 
 /* ---- Background tiles ---- */
 type Tile = { tile: number; attr: number };
@@ -247,6 +249,8 @@ leaning.forEach((t, i) => { placed[leaningFirst + i] = t; });
 const blank = Array(16).fill(0), first = new Bank();
 const bgTilesAt = first.put(placed.flat()), spriteTilesAt = first.put(sprites.flat()), blastTilesAt = first.put(blastTiles.flat()), moreTilesAt = first.put([...more, blank].flat());
 
+endPart('tiles');
+
 /* ---- Turning pictures ----
  * Each square has a table with its tile for every way its cells can be open or covered. */
 type Way = [tile: string, attr: number];
@@ -284,6 +288,7 @@ const adds = (p: Turning, has: Uint8Array) => {
   for (const k of p.parts) if (!has[k]) n += sizes[k];
   return n;
 };
+const shapeOfPose = different.flatMap((s, d) => s.poses.map(() => d)), turnBytes = different.map(() => 0); // what each shape adds
 while (left.size) {
   const has = new Uint8Array(sizes.length), list: Turning[] = [];
   let room = BANK_BYTES;
@@ -292,6 +297,7 @@ while (left.size) {
     for (const p of left) { const n = adds(p, has); if (n <= room && (list.length ? n < cost : !best || n > cost)) { best = p; cost = n; } }
     if (!best) break;
     left.delete(best); list.push(best); room -= cost;
+    turnBytes[shapeOfPose[Math.floor(best.slot / (3 * TURN_STEPS))]] += cost;
     for (const k of best.parts) has[k] = 1;
   }
   const bank = new Bank();
@@ -300,6 +306,8 @@ while (left.size) {
     placedPictures[p.slot] = { bank: bank.number, count: p.count, squares: bank.put(p.squares.flatMap((q) => [...q.slots, ...word(tables.get(q.key)!), q.skip])), x: bank.put(p.x), y: bank.put(p.y) };
   }
 }
+
+endPart('turning');
 
 /* ---- Poses ---- */
 const BASE2 = 64, BASE8 = 128, MAP_TILES = 0xd800; // the same as in game.h
@@ -329,6 +337,7 @@ const poseAt = poses.map((pose, p) => {
   try { if (!bank) throw 0; const copy = Object.assign(Object.create(Bank.prototype), { number: bank.number, bytes: [...bank.bytes], known: new Map(bank.known) }); write(copy); } catch { bank = new Bank(); }
   return write(bank);
 });
+endPart('shapes standing still');
 // The burst: a tile and its colours for every square there can be. First 4 x 256 bytes of tiles, one lot for each kind of square, and then
 // the same for the colours. The place in a lot is 16 times what is in the upper half, plus what is in the lower.
 function burstTables() {
@@ -356,7 +365,10 @@ const rayPlaces = rayMap.map((t) => RAY_FIRST + (rayNumber.get(t.tile) ?? 0)), r
 backs.push([...[rayPlaces.slice(64), rayColours.slice(64), rayPlaces.slice(0, 64), rayColours.slice(0, 64)].map((data) => backBank.put(data)), 0]); // these tiles are sent in another way
 const nearAt = different.map((s) => { const data = s.near.flatMap((n) => fill(n, NEAR, 255)); const to = first.bytes.length + data.length > BANK_BYTES ? bank! : first; return { bank: to.number, at: to.put(data) }; });
 
+endPart('backgrounds, and the burst');
 const titles = titleData({ newBank: () => new Bank(), size: BANK_BYTES, bytes, rgb, sprites: sprites.map((t) => (t === lastPicture ? starTile : t)), blastTiles, blastFirst: FIRST_PART });
+
+endPart('the title');
 
 /* ---- The colours of each world, and the screens after them ---- */
 const rooms: Bank[] = [], store = (data: number[], align = 1) => {
@@ -499,4 +511,15 @@ const written = (list: typeof arrays) => list.map(([type, name, data]) =>
 writeFileSync(`${outDir}/art.c`, `/* Generated from scripts/model.ts. Do not edit. */\n#include "art.h"\n${written(arrays)}`);
 writeFileSync(`${outDir}/art1.c`, `/* Generated from scripts/title.ts. Do not edit. */\n#pragma bank ${CODE_BANK}\n#include "art.h"\n${written(farArrays)}`);
 writeFileSync(`${outDir}/banks.bin`, Buffer.concat(banks.map((b) => Buffer.from(fill(b.bytes, BANK_BYTES, 0)))));
-console.log(`boombox: ${poses.length} poses, ${turning.length} turning pictures, ${banks.length} banks, ${Math.round(sum(banks.map((b) => b.bytes.length)) / 1024)} KB`);
+endPart('colours, the map, and the screens after a world');
+// What takes the space. A shape's share of the turning pictures is what it added, since shapes share what they can.
+const KB = (n: number) => (n / 1024).toFixed(n < 10240 ? 1 : 0).padStart(5), sizeOf = (list: Bank[]) => sum(list.map((b) => b.bytes.length)), freeBanks = 128 - 2 - banks.length;
+const line = (n: number, name: string) => `${KB(n)} KB ${String(Math.round((n * 100) / (128 * BANK_BYTES))).padStart(3)}%  ${name}`;
+console.log(`boombox: ${poses.length} poses, ${turning.length} turning pictures, and ${banks.length} banks of data. The space, out of 2048 KB:`);
+for (const { name, banks: list } of parts.sort((a, b) => sizeOf(b.banks) - sizeOf(a.banks))) {
+  console.log(`  ${line(sizeOf(list), name === 'turning' ? 'turning pictures. For each shape, with how many ways it can look:' : name)}`);
+  if (name !== 'turning') continue;
+  const shares = different.map((s, d) => ({ n: turnBytes[d], ways: s.poses.length, names: [...new Set(SHAPES.flatMap((o, i) => (shapes[i] === s ? [o.name] : [])))].join(', ') })).sort((a, b) => b.n - a.n);
+  for (const { n, ways, names } of shares) console.log(`       ${KB(n)} KB  ${String(ways).padStart(2)}  ${names}`);
+}
+console.log(`  ${line(2 * BANK_BYTES, 'code. The last line says how much of it is free')}\n  ${line(sum(banks.map((b) => BANK_BYTES - b.bytes.length)), 'gaps at the ends of banks')}\n  ${line(freeBanks * BANK_BYTES, `free: ${freeBanks} banks`)}`);

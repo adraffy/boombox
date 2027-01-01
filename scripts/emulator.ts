@@ -21,8 +21,9 @@ export function loadGame(name: string): Game {
 const Binjgb = new Function(`${readFileSync('tools/player/binjgb.js', 'utf8')};return Binjgb;`)();
 const wasm = new WebAssembly.Module(readFileSync('tools/player/binjgb.wasm'));
 
+const AUDIO_FRAMES = 4096; // how many samples come at a time. The buffer is a little longer, with old ones at the end
+const log = console.log; // here, since several consoles can start at once
 export async function boot({ symbols, rom, shots }: Game) {
-  const log = console.log;
   console.log = () => {}; // the emulator prints the ROM header on every boot
   const m = await Binjgb({ instantiateWasm(imports: WebAssembly.Imports, done: (instance: WebAssembly.Instance, module: WebAssembly.Module) => void) {
     const instance = new WebAssembly.Instance(wasm, imports);
@@ -31,19 +32,24 @@ export async function boot({ symbols, rom, shots }: Game) {
   } });
   const ptr = m._malloc(rom.length);
   m.HEAPU8.set(rom, ptr);
-  const e = m._emulator_new_simple(ptr, rom.length, 44100, 4096, 2);
+  const e = m._emulator_new_simple(ptr, rom.length, 44100, AUDIO_FRAMES, 2);
   console.log = log;
   if (!e) throw new Error('the emulator rejected the ROM');
   m._emulator_set_default_joypad_callback(e, m._joypad_new());
-  const audio = m._get_audio_buffer_ptr(e), audioSize = m._get_audio_buffer_capacity(e);
+  const audio = m._get_audio_buffer_ptr(e), audioSize = AUDIO_FRAMES * 2;
   const gb = {
     frames: 0,
     loudest: 0,
+    tape: null as Buffer[] | null, // set this to [] to record: 8 bits, left and right in turn, 44100 times a second
     frame(n = 1) {
       while (n-- > 0) {
         for (;;) {
           const event = m._emulator_run_until_f64(e, m._emulator_get_ticks_f64(e) + 70224 * 4);
-          if (event & 2) for (const v of m.HEAPU8.subarray(audio, audio + audioSize)) if (v > gb.loudest) gb.loudest = v;
+          if (event & 2) {
+            const heard = m.HEAPU8.subarray(audio, audio + audioSize);
+            for (const v of heard) if (v > gb.loudest) gb.loudest = v;
+            gb.tape?.push(Buffer.from(heard));
+          }
           if (event & 1) break;
         }
         gb.frames++;

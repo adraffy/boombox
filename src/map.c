@@ -78,7 +78,7 @@ static uint8_t step_to(uint8_t from, uint8_t to, uint8_t speed) {
  * level, or 0 to go back to the title. */
 uint8_t show_map(uint8_t from) BANKED {
     const map_spot_t *spot;
-    uint8_t i, direction, waiting = from == level ? 0 : WAIT_FRAMES, speed = 4, play;
+    uint8_t i, direction, waiting = from == level ? 0 : WAIT_FRAMES, speed = 4, play_it;
     busy = 1;
     send_all(map_data[1].bank, 1, MAP_FIRST, map_data[1].at, MAP_TILE_COUNT);
     far_copy(map_data[0].bank, MAP_TILES, map_data[0].at, ROWS_18);
@@ -119,6 +119,7 @@ uint8_t show_map(uint8_t from) BANKED {
             waiting = 0;
             speed = 2;
             map_level = level;
+            play(SOUND_NEXT);
             write_lines();
             send_lines();
         }
@@ -132,11 +133,13 @@ uint8_t show_map(uint8_t from) BANKED {
                 write_lines();
                 vsync();
                 send_lines();
-                sfx_tick();
+                play(SOUND_MOVE);
+            } else if ((pressed & DIRECTIONS) && map_spots[i].to[direction] != i) {
+                play(SOUND_NO);         /* that one is not open yet */
             }
         }
-        play = pressed & (J_A | J_START);
-        if (play || (pressed & J_B)) break;
+        play_it = pressed & (J_A | J_START);
+        if (play_it || (pressed & J_B)) break;
         pressed = released = 0;
         spot = map_spots + map_level;
         map_x = step_to(map_x, spot->x, speed);
@@ -145,7 +148,8 @@ uint8_t show_map(uint8_t from) BANKED {
         place_cursor();
     }
     if ((pressed & J_START) && debug && (keys & J_SELECT)) menu = 1;
+    play(play_it ? SOUND_START : SOUND_BACK);
     busy = 1;
     pressed = released = map_on = 0;
-    return play != 0;
+    return play_it != 0;
 }

@@ -13,6 +13,7 @@ make test                                     # every test, in an emulator (abou
 make check                                    # checks the types. Building doesn't
 TEST_ONLY=0 bun scripts/playtest.ts           # one test, by its place in the list. TEST_TIMES=1 says how long each takes
 bun scripts/still.ts 1046 18 16 0,2 stairs    # draws a board without running the game
+bun scripts/sounds.ts                         # makes build/sounds.html, a page to hear every sound
 ```
 
 Run `make test` and `make check` before calling work done, and look at the screenshots in `build/shots/`.
@@ -38,6 +39,7 @@ scripts/titledata.ts  the same for title.ts
 scripts/addbanks.ts   puts banks.bin in the finished game. Compiling that much data would take minutes
 scripts/playtest.ts   the tests
 scripts/still.ts      draws one board to build/shots/
+scripts/sounds.ts     records every sound from the game, and makes a page to hear them
 scripts/emulator.ts   runs the game for the tests
 src/main.c            the controls and drawing a still shape
 src/rules.c           the rules, best times, and which level is next
@@ -51,8 +53,8 @@ src/burst.c           the shape coming apart when you hit a mine, with burst_asm
 src/text_asm.s        gives the text its own colour after a loss
 src/title.c           shows the title, with title_asm.s
 src/debug.c           the debug menu
-src/far.c             copies things from other banks for the files in the second bank: rules, words, win, cheer, map, title and debug
-src/sound.c           sound effects
+src/far.c             copies things from other banks for the files in the second bank: rules, words, win, cheer, map, title, debug and sound. Also plays the sounds, once a frame
+src/sound.c           the notes of every sound effect
 tools/player/         the emulator, and a page to play in a browser. Not ours: see the licenses there
 ```
 
@@ -64,6 +66,7 @@ tools/player/         the emulator, and a page to play in a browser. Not ours: s
 - Backgrounds are in `BACKDROPS`: up to four tiles and a rule for where they go. They use the colours of the top of the shape, so they change when it turns.
 - `LEVELS` puts the shapes in worlds, each with a theme (its colours) and a background. A level with number 0 is a bonus: it comes halfway through its world, it has a `time` to count down from, and you get one go at it. `convert.ts` makes a `theme_t` for each theme, and the game copies the one it needs to `theme`.
 - The map has a row for each world. All worlds can be started, and each opens a level at a time. The bonus level holds nothing up. `isOpen` in `model.ts` and `is_open` in `map.c` say which are open. The debug menu can go to any of them. The map borrows the video memory of the turning pictures, so the game's tiles stay, and it is drawn on the hidden screen like a level. `SPOTS` in `map.ts` says where each level is and where the D-pad goes from there.
+- A sound is a list of notes in `sound.c`, and `play(SOUND_...)` starts one from anywhere. `sound_tick` plays the notes, once a frame, as soon as the screen is drawn. Channels 2 and 3 are kept for music, but tunes (`FIRST_TUNE` and after) use 2 as well. Only another tune can cut a tune short. The tests check that everything you do makes the right sound, and that each one stops.
 - The arrows in the corner show which way the D-pad moves the cursor, since that depends on the side it is on: see `ARROW_WAYS`. They are five sprites, they stay during a turn, and they go when the game is over. They come last, and are left out if there is no room for all five.
 - `WORLD` is above the level's name only until the first press. The user thought it could be noisy during a game. It takes turns in the same tiles with the small `HIDDEN`, which only shows during one.
 - The flags left and the clock are in the corners, a pixel lower than other text so that they don't touch the edge. Most of their digits are others turned over, so they need only three tiles more: see `HIGH_DIGITS` in `model.ts` before changing the font.
@@ -85,9 +88,9 @@ tools/player/         the emulator, and a page to play in a browser. Not ours: s
 - The tiles of the rays, of text that only a lost game shows (`LOST_ONLY`), and of SOLVED! go over some that a game that is over never shows: lit cells, and dots for hidden numbers. `spare_for` says whose are there. The next game puts them back, with one dark frame. `convert.ts` finds those tiles and says how much room there is.
 - 40 sprites, and only ten on a line. Whatever matters most goes first.
 - There are two places for code: the first 16 KB, which is always there, and bank 1 (`#pragma bank 1`), which goes away while another bank is swapped in. Code in bank 1 can call the first, but not anything there that swaps banks, except through `far.c`. The first is the fuller of the two, so put new code in bank 1 if you can. `make` says how much room each has.
-- The cartridge has 128 banks, and five are left. The user wants room kept for sound. `convert.ts` says how many it fills, and there are two more for code. Nearly all of it is turning pictures: about 40 KB for each way a shape can look. `SLIVER` in `model.ts` trades how good they look for space.
+- The cartridge has 128 banks, and four are left. The user wants room kept for music. `make` lists what takes the space: nearly all of it is turning pictures, about 40 KB for each way a shape can look. There are about 220 KB more in the gaps at the ends of banks that nothing uses yet: `store` in `convert.ts` only looks in the last few banks. `SLIVER` in `model.ts` trades how good the turns look for space.
 - A drawing may take two frames at most, and a turn 15. The tests check both.
-- Everything that changes the screen has to be sent before its first line is drawn, or a real console may ignore it. `line_done` is where the screen had got to, and the tests check it. A loss has the most to send, with little time to spare.
+- Everything that changes the screen has to be sent before its first line is drawn, or a real console may ignore it. `line_done` is where the screen had got to, and the tests check it. Between `release_sprites()` and `read_keys()` the sound waits, so that nothing takes time from this. A loss has the most to send, with little time to spare.
 - `send()` is the hardware's copy, and it needs data that starts at a multiple of 16. Tables in the C files don't, unless by luck: use `set_sprite_data` for those.
 - Sprites, map and colours have to change in the same frame. Use `release_sprites()`, not `vsync()`, when new sprites are waiting.
 - The tests find variables by name, so ones they read can't be `static`.

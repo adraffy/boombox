@@ -6,6 +6,7 @@ import type { Title } from './title.ts';
 import type { Board, Colour } from './model.ts';
 import { COVERED, FLAGGED, HOLE, LEVELS, LOST, NEAR_LEFT, OPENED, PLAY, READY, SHAPES, THEMES, WON, WORLDS, goneFrom, labelOf, poseOf, random, shapeOf, turned, usual } from './model.ts';
 import * as cheer from './cheer.ts';
+import { SOUND_NAMES } from './sounds.ts';
 import { SPOTS, drawMap, nextSpot } from './map.ts';
 
 const game = loadGame('boombox'), DIRS = model.DIRS as ('up' | 'down' | 'left' | 'right')[];
@@ -1037,6 +1038,82 @@ test('it answers quickly, and holding a direction repeats', async () => {
   check(visited.size >= 7, `only reached ${visited.size} cells`);
   check(gb.loudest > 0, 'no sound at all');
   return `at most ${worst} frames to draw`;
+});
+
+for (const part of [0, 1]) test(`sounds: each one can be heard, and then it stops (${part + 1})`, async () => {
+  const gb = await bootRom(game);
+  gb.frame(40);
+  for (const [n, name] of SOUND_NAMES.entries()) if (n && n % 2 === part) {
+    gb.loudest = 0;
+    gb.set('sound_next', n);
+    gb.frame(2);
+    check(gb.get('sound_now') === n, `${name} did not start`);
+    let frames = 0;
+    for (; gb.get('sound_now'); frames++) { check(frames < 400, `${name} does not end`); gb.frame(); }
+    gb.frame(120); // the last note fades, and what was recorded before is out of the way
+    check(gb.loudest > 5, `${name} is silent`);
+    gb.loudest = 0;
+    gb.frame(20);
+    check(!gb.loudest, `${name} left something on`);
+  }
+});
+
+test('sounds: everything you do makes the right one', async () => {
+  const gb = await bootRom(game), { frame } = gb, all = new Set<string>();
+  let heard: string[] = [], was = 0;
+  gb.frame = (n = 1) => { while (n-- > 0) { frame(1); const now = gb.get('sound_now'); if (now && now !== was) { heard.push(SOUND_NAMES[now]); all.add(SOUND_NAMES[now]); } was = now; } };
+  const hears = (what: string, want: string, act: () => void) => {
+    while (gb.get('sound_now')) gb.frame();
+    heard = [];
+    act();
+    gb.frame(3);
+    check([...new Set(heard)].join(' ') === want, `${what}: heard ${heard.join(' ') || 'nothing'}, not ${want || 'nothing'}`);
+  };
+  const tap = (what: string, key: Key, want: string) => hears(what, want, () => press(gb, key));
+  gb.frame(40);
+  tap('START on the title', 'start', 'START');
+  tap('a level that is not open', 'right', 'NO');
+  tap('the next world', 'down', 'MOVE');
+  tap('back to the title', 'B', 'BACK');
+  press(gb, 'start');
+  tap('picking a level', 'A', 'START');
+  goToLevel(gb, CUBE);
+  const { cursor, view } = read(gb), here = view[cursor], covered = gb.get('mines'), cells = list(gb, 'mark');
+  const board = (own: Partial<Record<'mark' | 'count', number>>, mineHere = false) => putBoard(gb, {
+    mark: cells.map((m, i) => (i === here ? own.mark ?? m : m)), mine: cells.map((_, i) => (mineHere ? i === here || i > cells.length - covered : i >= cells.length - covered)), count: cells.map((_, i) => (i === here ? own.count ?? 1 : 1)), state: PLAY, blown: 255, nearOnly: false });
+  board({});
+  tap('moving', 'left', 'MOVE'); press(gb, 'right');
+  hears('turning', 'TURN', () => turnBy(gb, 'right')); turnBy(gb, 'left');
+  tap('hiding numbers', 'select', 'HIDE'); tap('showing them', 'select', 'SHOW');
+  gb.set('cursor', cursor);
+  tap('a flag', 'B', 'FLAG'); tap('opening a flag', 'A', 'NO'); tap('taking it out', 'B', 'UNFLAG');
+  gb.set('flags', covered); tap('no flags left', 'B', 'NO'); gb.set('flags', 0);
+  tap('opening one', 'A', 'OPEN'); tap('a number without its flags', 'A', 'NO'); tap('a flag on a number', 'B', '');
+  board({ count: 0 }); tap('opening many', 'A', 'OPEN_MANY'); tap('opening nothing', 'A', '');
+  board({}, true); tap('a mine', 'A', 'HIT BLINK BOOM');
+  tap('again', 'start', 'START');
+  nearlyWon(gb, 50); tap('the best time', 'A', 'BEST');
+  press(gb, 'start'); goToLevel(gb, CUBE);
+  nearlyWon(gb, 60); hears('solving it, skipping the banner and turning at once', 'SOLVED', () => { gb.hold('A'); gb.frame(4); gb.hold(); gb.frame(12); press(gb, 'B'); const { pose } = read(gb); gb.hold('left'); gb.frame(4); gb.hold(); check(gb.get('sound_now'), 'the tune was over already'); settle(gb); check(read(gb).facing.join() !== '0,1,2,3,4,5' || read(gb).pose !== pose, 'it did not turn'); });
+
+  const bonus = LEVELS.findIndex((l) => !l.number);
+  goToLevel(gb, bonus);
+  nearlyWon(gb, 11); hears('ten seconds left', 'TICK', () => gb.frame(62));
+  nearlyWon(gb, 4); hears('three seconds left', 'HURRY', () => gb.frame(62));
+  nearlyWon(gb, 1); hears('time up', 'HIT BLINK BOOM', () => { gb.frame(62); settle(gb); });
+
+  const last = LEVELS.findLastIndex((l) => l.number), before = LEVELS.findLastIndex((l) => l.number && l.world < LEVELS[last].world);
+  goToLevel(gb, before);
+  nearlyWon(gb, 20); press(gb, 'A'); press(gb, 'left');
+  hears('on to another world', 'BACK NEXT', () => { press(gb, 'start'); gb.frame(90); });
+  press(gb, 'A');
+  LEVELS.forEach((_, i) => { if (i !== last) setBest(gb, i, 30); });
+  goToLevel(gb, last);
+  nearlyWon(gb, 20); press(gb, 'A');
+  hears('the end of a world', 'WORLD POP', () => { press(gb, 'start'); gb.frame(330); });
+  hears('the end', 'END POP', () => { press(gb, 'start'); gb.frame(420); });
+  const unused = SOUND_NAMES.filter((name, i) => i && !all.has(name));
+  check(!unused.length, `nothing makes the sound ${unused.join(' ')}`);
 });
 
 await finish();

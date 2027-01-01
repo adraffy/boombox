@@ -55,7 +55,6 @@ static uint8_t turned;            /* whether the shape turned since B went down 
 uint16_t second_started;
 uint8_t *screen;                  /* the tile map on show: there are two, and changes are drawn on the other */
 
-#define DIRECTIONS (J_UP | J_DOWN | J_LEFT | J_RIGHT)
 
 /* Drawing can take a few frames, so this is called on every one of them and nothing is missed. */
 void read_keys(void) {
@@ -64,6 +63,11 @@ void read_keys(void) {
     pressed |= fresh;
     released |= keys & ~now;
     keys = now;
+    if (sound_hold) {
+        now = sound_hold;
+        sound_hold = 0;
+        if (now == HELD_UP) sound_tick();
+    }
 }
 
 uint8_t *hidden_screen(void) {
@@ -508,6 +512,7 @@ static void finish_attrs(void) {
 void release_sprites(void) {
     uint8_t now;
     disable_interrupts();
+    sound_hold = HOLDING;
     now = (uint8_t)sys_time;
     ENABLE_OAM_DMA;
     enable_interrupts();
@@ -549,7 +554,7 @@ uint8_t line_done;
 
 /* Draws everything on the hidden map, then swaps maps, sprites and colours together. */
 static void show(void) {
-    uint8_t began = (uint8_t)sys_time, wanted = state == STATE_LOST && !exploding ? BACK_RAYS : level_back, new_tiles, no_hurry, look, spare;
+    uint8_t began = (uint8_t)sys_time, wanted = state == STATE_LOST && !exploding ? BACK_RAYS : level_back, new_tiles, no_hurry, look, spare, rim_more = 0, *rim_to = 0;
     DISABLE_OAM_DMA;              /* keep the old sprites on show until the new picture is ready */
     if (back != wanted) {
         set_back(wanted);
@@ -572,8 +577,6 @@ static void show(void) {
     }
     if (state <= STATE_PLAY) look |= mark[view[cursor]] << 6;       /* the cursor's colour. A flag's is the same as a covered cell's */
     if (burst) look_shown = NONE;           /* it changes them too */
-    make_colours(glow);
-    if (look != look_shown) make_sprite_colours();
     screen = hidden_screen();
     draw_top();
     draw_bottom();
@@ -595,30 +598,42 @@ static void show(void) {
         while (COPYING) ;
     }
     start_copy(VBK_ATTRIBUTES, MAP_ATTRS);
+    /* These do not need video memory, so the copy goes on meanwhile. The more of it is done before the frame ends, the better. */
+    make_colours(glow);
+    if (look != look_shown) make_sprite_colours();
+    if (rim_waiting > RIM_ROOM) {           /* the rest go after the rays, or in the last of the background's own */
+        rim_more = rim_waiting - RIM_ROOM;
+        rim_waiting = RIM_ROOM;
+        rim_to = back == BACK_RAYS ? TILE_AT(RIM_MORE_FIRST) : TILE_AT(BACK_FIRST + BACK_TILES - rim_more);
+    }
     if (no_hurry) while (COPYING) ;
     release_sprites();
+    /* From here to line_done there is no time to lose: work out what you can before this. */
     finish_attrs();
     if (!no_hurry) send(VBK_TILES, screen + 64, MAP_TILES, MAP_SIZE / 16);
     if (new_tiles) send(VBK_TILES, TILE_AT(BACK_FIRST), BACK_WAITING, BACK_TILES);
-    if (rim_waiting > RIM_ROOM) {           /* the rest go after the rays, or in the last of the background's own */
-        rim_waiting -= RIM_ROOM;
-        send(VBK_TILES, back == BACK_RAYS ? TILE_AT(RIM_MORE_FIRST) : TILE_AT(BACK_FIRST + BACK_TILES - rim_waiting), RIM_WAITING + RIM_ROOM * 16, rim_waiting);
-        rim_waiting = RIM_ROOM;
-    }
+    if (rim_more) send(VBK_TILES, rim_to, RIM_WAITING + RIM_ROOM * 16, rim_more);
     if (rim_waiting) send(1, (uint8_t *)(0x9000 + RIM_FIRST * 16), RIM_WAITING, rim_waiting);
     rim_waiting = 0;
     send_small();
     LCDC_REG = (LCDC_REG ^ LCDCF_BG9C00) | LCDCF_OBJON;
     send_colours();
+    if ((look ^ look_shown) & 0x3F) {
+        send_palettes(SPRITE_COLOURS, sprite_now);
+    } else if (look != look_shown) {        /* only the cursor's has changed */
+        OCPS_REG = 0x80 | CURSOR_COLOUR * 2;
+        OCPD_REG = (uint8_t)sprite_now[CURSOR_COLOUR];
+        OCPD_REG = sprite_now[CURSOR_COLOUR] >> 8;
+    }
+    line_done = LY_REG;
+    if (!line_done && (STAT_REG & 3) == 1) line_done = 153;     /* the last line before the first one says 0 */
+    /* There is no hurry with this: it is for the lines of text at the bottom. */
     if (back == BACK_RAYS || new_best) {
         LYC_REG = TEXT_TOP - 1;
         set_interrupts(VBL_IFLAG | LCD_IFLAG);
     } else {
         set_interrupts(VBL_IFLAG);
     }
-    if (look != look_shown) send_palettes(SPRITE_COLOURS, sprite_now);
-    line_done = LY_REG;
-    if (!line_done && (STAT_REG & 3) == 1) line_done = 153;     /* the last line before the first one says 0 */
     look_shown = look;
     burst = 0;
     read_keys();
@@ -670,6 +685,7 @@ static void explode(void) {
     wait(BLAST_FRAMES);
     for (n = 0; n < BLINKS * 2 && !pressed; n++) {
         blink = !blink;
+        if (blink) play(SOUND_BLINK);
         show();
         wait(BLINK_FRAMES);
     }
@@ -742,7 +758,7 @@ static void change_view(uint8_t which) {
 }
 
 static void turn(uint8_t which) {
-    sfx_turn();
+    play(SOUND_TURN);
     if (which & 1) {            /* a backward turn is a forward one from the far end */
         change_view(which);
         play_turn(which);
@@ -761,6 +777,7 @@ static void move(uint8_t direction) {
     step_t step;
     memcpy(&step, pose->steps + (uint8_t)((cursor << 2) + direction), sizeof(step));   /* turning swaps its bank out */
     if (step.turn[0] != NONE) turn(step.turn[0]);
+    else play(SOUND_MOVE);
     if (step.turn[1] != NONE) turn(step.turn[1]);
     cursor = step.slot;
 }
@@ -816,13 +833,13 @@ void main(void) {
 
     cpu_fast();
     DISPLAY_OFF;
-    sound_init();
     SWITCH_ROM(TILE_BANK);
     set_sprite_data(0, SPRITE_TILE_COUNT, sprite_tiles);
     VBK_REG = 1;
     set_sprite_data(BLAST_TILE, BLAST_TILE_COUNT, blast_tiles);
     VBK_REG = 0;
     SWITCH_ROM(CODE_BANK);
+    sound_init();
     start_debug();
     debug = 1;                              /* so that start clears the times */
     start();
@@ -838,7 +855,7 @@ void main(void) {
         if (state == STATE_PLAY && (uint16_t)(sys_time - second_started) >= 60) {
             second_started += 60;
             if (limit) {
-                if (--seconds <= LAST_SECONDS && seconds) sfx_tick();
+                if (--seconds <= LAST_SECONDS && seconds) play(seconds > 3 ? SOUND_TICK : SOUND_HURRY);
             } else if (seconds < 999) {
                 seconds++;
             }
@@ -852,14 +869,17 @@ void main(void) {
         pressed = released = 0;
         if (menu) {
             if (fresh & J_B) {
+                play(SOUND_BACK);
                 start();
             } else if (direction != NONE || (fresh & J_SELECT)) {
                 SWITCH_ROM(CODE_BANK);
                 change_debug(direction == NONE ? RANDOM : direction);
+                play(SOUND_MOVE);
                 new_game();
                 show();
             } else if (fresh & (J_A | J_START)) {
                 menu = 0;
+                play(SOUND_START);
                 show();
             }
             continue;
@@ -884,6 +904,7 @@ void main(void) {
                 from = level;
             } else {
                 near_only = !near_only;
+                play(near_only ? SOUND_HIDE : SOUND_SHOW);
                 changed = 1;
             }
         }
@@ -923,12 +944,14 @@ void main(void) {
                     }
                 }
                 if (from == NONE) {
+                    play(SOUND_START);
                     new_game();
                     changed = 1;
                 }
             }
         }
         if (from != NONE) {
+            play(SOUND_BACK);
             if (show_map(from)) {
                 new_game();
                 show();
