@@ -14,7 +14,7 @@ uint16_t best[LEVELS];            /* the best time of each level, or the most se
 uint8_t new_best;                 /* after a win, whether it was the best */
 char label[6];                    /* the level's name, such as 1-1 */
 uint8_t safe_total;               /* how many cells there are to open */
-static uint8_t first_time;        /* after a win, whether the level had not been solved before */
+uint8_t first_time;
 
 static uint8_t waiting[CELLS], waiting_count;         /* open cells with no mines round them, still to spread from */
 

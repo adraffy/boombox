@@ -63,8 +63,8 @@ void draw_bottom(void) BANKED {
     }
     if (state == STATE_READY) {
         bottom_name(1, shapes[shape].name);
-        if (level == FREE) bottom_text(14, "START");
-        else bottom_text(15, "MAP>");
+        if (level == FREE) bottom_text(12, "START");         /* left of the arrows */
+        else bottom_text(13, "MAP>");
         return;
     }
     if (state == STATE_PLAY) {

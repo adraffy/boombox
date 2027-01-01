@@ -822,14 +822,14 @@ static void start(void) {
         if (was && !menu) level = 0;        /* what you picked in the menu stays only there */
         was = 0;
         load_tiles();
-    } while (!menu && !show_map(level));
+    } while (!menu && !show_map(level, 0));
     new_game();
     show();
 }
 
 void main(void) {
     static const uint8_t turn_for[] = { TIP_UP, TIP_DOWN, SPIN_LEFT, SPIN_RIGHT };
-    uint8_t direction, changed, fresh, gone, world, from;       /* from: the level to go to the map from, or NONE */
+    uint8_t direction, changed, fresh, gone, world, from, page;     /* from: the level to go to the map from, or NONE. page: or to the page of its world */
 
     cpu_fast();
     DISPLAY_OFF;
@@ -851,6 +851,7 @@ void main(void) {
         busy = 1;
         changed = 0;
         from = NONE;
+        page = 1;
 
         if (state == STATE_PLAY && (uint16_t)(sys_time - second_started) >= 60) {
             second_started += 60;
@@ -931,9 +932,8 @@ void main(void) {
                 if (state == STATE_WON || limit) {
                     from = level;
                     world = next_level();
-                    if (!world) {
-                        from = NONE;
-                    } else if (world != NONE) {
+                    page = !world;
+                    if (world && world != NONE) {
                         show_cheer(world - 1);
                         if (world == WORLDS) {
                             show_cheer(WORLDS);
@@ -951,8 +951,8 @@ void main(void) {
             }
         }
         if (from != NONE) {
-            play(SOUND_BACK);
-            if (show_map(from)) {
+            play(from == level ? SOUND_BACK : SOUND_START);
+            if (show_map(from, page)) {
                 new_game();
                 show();
             } else {

@@ -685,14 +685,14 @@ function behindOf(pose: Pose, back: string): string[][] {
 export const ICONS: [col: number, art: string][] = [[1, '..#.. .###. ##### ..... ##### .###. ..#..'], [9, '...#. ..##. .###. ####. .###. ..##. ...#.'], [17, '.#... .##.. .###. .#### .###. .##.. .#...']];
 export const iconSprite = ([col, art]: [number, string]): Sprite => ({ x: col * 8, y: 17 * 8, pixels: art.split(' ').flatMap((r, y) => [...r].flatMap((c, x): Pixel[] => (c === '#' ? [[x + 1, y, 'n1']] : []))) });
 
-/* Which way the D-pad moves the cursor, in the corner until the game is over. It depends on the side that the cursor is on: up goes up and
+/* Which way the D-pad moves the cursor, tight in the bottom-right corner until the game is over. It depends on the side that the cursor is on: up goes up and
  * to the right on the top, but straight up on the others. Two arrows are enough, since sprites can be mirrored. Their edge is dark, so that
  * they show on any background. */
 const edged = (art: string) => { const rows = ['.'.repeat(8), ...art.split(' ').map((r) => `.${r}.`), '.'.repeat(8)]; return rows.map((r, y) => [...r].map((c, x) => (c === '#' ? '#' : [-1, 0, 1].some((v) => [-1, 0, 1].some((u) => rows[y + v]?.[x + u] === '#')) ? 'o' : '.')).join('')); };
 export const ARROWS = ['..##.. .####. ##..## ..##.. ..##.. ..##..', '..#### ....## ...#.# ..#..# .#.... #.....', '..##.. ..##.. ###### ###### ..##.. ..##..'].map(edged); // straight, slanted, and the D-pad
 const FLIP_X = 0x20, FLIP_Y = 0x40; // these and the slanted one, for up, down, left and right on the top, the left and the right
 export const ARROW_WAYS = [[1, 1 | FLIP_X | FLIP_Y, 1 | FLIP_X, 1 | FLIP_Y], [0, FLIP_Y, 1 | FLIP_X, 1 | FLIP_Y], [0, FLIP_Y, 1 | FLIP_X | FLIP_Y, 1]];
-export const ARROW_PLACES: [x: number, y: number][] = [[11, 18], [11, 34], [3, 26], [19, 26], [11, 26]]; // the D-pad is last
+export const ARROW_PLACES: [x: number, y: number][] = [[144, 120], [144, 136], [136, 128], [152, 128], [144, 128]]; // the D-pad is last
 export const ARROW_INK = 5; // the colour of this number
 function arrowSprites(side: number, theme: number): Sprite[] {
   return ARROW_PLACES.map(([x, y], i) => {
@@ -733,7 +733,7 @@ export function draw(board: Board): Shot {
     writeText(bg, `+${behind}`, 1, 17);
     writeSmall(bg, HIDDEN, HIDDEN_AT.col);
   }
-  if (!board.menu && state === READY) if (levelOf(board)) writeText(bg, 'MAP>', 15, 17); else writeText(bg, 'START', 14, 17);
+  if (!board.menu && state === READY) if (levelOf(board)) writeText(bg, 'MAP>', 13, 17); else writeText(bg, 'START', 12, 17); // left of the arrows
   if (board.banner) { const { x, y } = board.banner; bannerOf(bannerText(board)).slice(0, BANNER_TALL).forEach((row, v) => { for (let u = 0; u + x < W; u++) bg[y + v][x + u] = row[u]; }); }
   if (!over && !board.menu && !board.noArrows && sprites.length <= 40 - ARROW_PLACES.length) sprites.push(...arrowSprites(pose.faces[cursor].side, theme));
   return { bg, ...dropCrowded(sprites), faces: facing.slice(0, 3), look: lookOf(board), glow: board.glow, theme, names: yellow ? { yellow } : wonNames(board) };

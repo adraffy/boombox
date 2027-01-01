@@ -7,7 +7,8 @@ import type { Board, Colour } from './model.ts';
 import { COVERED, FLAGGED, HOLE, LEVELS, LOST, NEAR_LEFT, OPENED, PLAY, READY, SHAPES, THEMES, WON, WORLDS, goneFrom, labelOf, poseOf, random, shapeOf, turned, usual } from './model.ts';
 import * as cheer from './cheer.ts';
 import { SOUND_NAMES } from './sounds.ts';
-import { SPOTS, drawMap, nextSpot } from './map.ts';
+import { WORLD_SPOTS, drawMap } from './map.ts';
+import { PAGE_SPOTS, drawPage, idsOf, nextPlace, type PageNow } from './page.ts';
 
 const game = loadGame('boombox'), DIRS = model.DIRS as ('up' | 'down' | 'left' | 'right')[];
 const nameOf = (shape: number) => SHAPES[shape].name, shapeCalled = (name: string) => SHAPES.findIndex((s) => s.name === name), FREE = 255, NOT_SOLVED = 0xffff;
@@ -40,18 +41,26 @@ function goToLevel(gb: GameBoy, level: number) {
   press(gb, 'start');
   check(gb.get('level') === level && gb.get('shape') === LEVELS[level].shape && gb.get('state') === READY, `START did not go to level ${level}`);
 }
-// Compares the map, once the cursor stays the same for two frames.
-function checkMap(gb: GameBoy, where: string) {
-  check(gb.get('map_on') === 1, `${where}: the map is not there`);
-  const now = () => ({ level: gb.get('map_level'), at: [gb.get('map_x'), gb.get('map_y')] as [number, number], wide: !!gb.get('map_wide'), best: timesOf(gb) });
-  for (let i = 0; i < 9; i++) { const before = now(); gb.frame(2); if (JSON.stringify(before) === JSON.stringify(now())) break; }
-  comparePixels(gb, drawMap(now()), gb.pixels(), `${where}: the map at ${labelOf(LEVELS[gb.get('map_level')])}`);
+const MAP_ON = 1, PAGE_ON = 2, NONE = 255;
+const mapNow = (gb: GameBoy) => ({ world: gb.get('map_world'), at: [gb.get('map_x'), gb.get('map_y')] as [number, number], wide: !!gb.get('map_wide'), best: timesOf(gb) });
+const pageNow = (gb: GameBoy): PageNow => { const some = (name: string) => (gb.get(name) === NONE ? undefined : gb.get(name)); return { ...mapNow(gb), place: gb.get('page_place'), at: [gb.get('map_x'), gb.get('map_y'), gb.get('map_r')], closed: some('page_closed'), gold: some('page_gold') }; };
+// Compares the map or the page of a world, whichever is there, once the cursor stays the same for two frames.
+function checkMap(gb: GameBoy, where: string, on = gb.get('map_on')) {
+  check(on && gb.get('map_on') === on, `${where}: the ${on === PAGE_ON ? 'page' : 'map'} is not there`);
+  for (let i = 0; i < 9; i++) { const before = pageNow(gb); gb.frame(2); if (JSON.stringify(before) === JSON.stringify(pageNow(gb))) break; }
+  comparePixels(gb, on === MAP_ON ? drawMap(mapNow(gb)) : drawPage(pageNow(gb)), gb.pixels(), `${where}: the ${on === MAP_ON ? 'map at' : 'page of'} world ${gb.get('map_world') + 1}`);
 }
 function playFromMap(gb: GameBoy, where: string, key: Key = 'A') {
   settle(gb);
   checkMap(gb, where);
-  const level = gb.get('level'), { col, row } = SPOTS[level];
-  check(gb.get('map_level') === level && gb.get('map_x') === col * 8 && gb.get('map_y') === row * 8, `${where}: the cursor is not on the level`);
+  const level = gb.get('level'), { world } = LEVELS[level], place = idsOf(world).indexOf(level);
+  check(gb.get('map_world') === world, `${where}: that is not the world of level ${level}`);
+  if (gb.get('map_on') === MAP_ON) {
+    check([gb.get('map_x'), gb.get('map_y')].join() === WORLD_SPOTS[world].join(), `${where}: the cursor is not on the world`);
+    press(gb, key);
+    checkMap(gb, `${where}, after the map`, PAGE_ON);
+  }
+  check(gb.get('level') === level && gb.get('page_place') === place && [gb.get('map_x'), gb.get('map_y'), gb.get('map_r')].join() === PAGE_SPOTS[place].join(), `${where}: the cursor is not on the level`);
   press(gb, key);
   check(!gb.get('map_on') && gb.get('level') === level && gb.get('state') === READY, `${where}: the level did not start`);
 }
@@ -68,7 +77,12 @@ const read = (gb: GameBoy): Board => ({ shape: gb.get('shape'), level: gb.get('l
   best: gb.get('level') === FREE ? undefined : bestOf(gb, gb.get('level')), isBest: !!gb.get('new_best'), banner: gb.get('banner') ? { x: gb.get('banner_x'), y: gb.get('banner_y'), landed: gb.get('banner') === 2 } : undefined,
   view: list(gb, 'view'), mark: list(gb, 'mark'), mine: list(gb, 'mine').map(Boolean), count: list(gb, 'count') });
 // Lets the game finish drawing, turning included.
-const settle = (gb: GameBoy) => { gb.frame(3); for (let i = 0; gb.get('busy'); i++) { check(i < (gb.get('state') === WON ? 180 : gb.get('state') === LOST ? 130 : 60), 'the game stopped answering'); gb.frame(); } gb.frame(2); };
+function settle(gb: GameBoy) {
+  let most = 60; // frames. The banner, the burst, and the page between levels take longer
+  gb.frame(3);
+  for (let i = 0; gb.get('busy'); i++) { if (gb.get('state') >= WON || gb.get('map_on')) most = 180; check(i < most, 'the game stopped answering'); gb.frame(); }
+  gb.frame(2);
+}
 const press = (gb: GameBoy, key: Key) => { gb.hold(key); gb.frame(4); gb.hold(); settle(gb); };
 const turnBy = (gb: GameBoy, dir: Key) => { gb.hold('B'); gb.frame(3); gb.hold('B', dir); gb.frame(4); gb.hold('B'); settle(gb); gb.hold(); settle(gb); };
 
@@ -338,48 +352,142 @@ for (const { shape, name, missing } of FORMS) test(`debug menu: ${name} with not
   check(gb.get('state') === READY && gb.get('shape') === shape, 'START did not deal the same shape again');
 });
 
-test('map: every level starts from it once the one before is solved, and START goes back to it', async () => {
+test('map: every level can be picked once the one before is solved, and START goes back to its page', async () => {
   const gb = await boot(0);
   for (const [i, level] of LEVELS.entries()) {
-    const where = `${labelOf(level)} of world ${level.world + 1}`, now = read(gb);
+    const where = `${labelOf(level)} of world ${level.world + 1}`, now = read(gb), ids = idsOf(level.world);
     check(now.state === READY && now.level === i && now.shape === level.shape && now.theme === level.theme && now.back === level.back && now.seconds === level.time, `${where} is not ready to play`);
     checkScreen(gb, `${where} at the start`);
     gb.shot(`start_${String(i).padStart(2, '0')}_${fileOf(nameOf(level.shape))}`);
     if (level.number) setBest(gb, i, 40 + i); // a bonus level holds nothing up
     press(gb, 'start');
-    checkMap(gb, `${where}, after START`);
-    check(gb.get('level') === i, `${where}: the map is not at the level`);
+    checkMap(gb, `${where}, after START`, PAGE_ON);
+    check(gb.get('level') === i, `${where}: the page is not at the level`);
     if (i === LEVELS.length - 1) break;
-    press(gb, SPOTS[i].to[3] === i + 1 ? 'right' : 'left');
-    check(gb.get('level') === i + 1, `${where}: the path does not go on`);
+    if (LEVELS[i + 1].world !== level.world) { press(gb, 'B'); checkMap(gb, `${where}, after B`, MAP_ON); press(gb, 'down'); }
+    else {
+      // The quickest way there.
+      const best = timesOf(gb), ways = [{ at: ids.indexOf(i), path: [] as Key[] }], been = new Set([ways[0].at]), to = ids.indexOf(i + 1);
+      for (const way of ways) DIRS.forEach((dir, d) => { const at = nextPlace(level.world, way.at, d, best); if (!been.has(at)) { been.add(at); ways.push({ at, path: [...way.path, dir] }); } });
+      const way = ways.find((w) => w.at === to);
+      check(way, `${where}: there is no way to the next level`);
+      for (const dir of way.path) press(gb, dir);
+      check(gb.get('level') === i + 1, `${where}: the next level is not where it should be`);
+    }
+    if (LEVELS[i + 1].world !== level.world) { press(gb, 'A'); check(gb.get('level') === i + 1, `${where}: the next world does not start at its first level`); }
     playFromMap(gb, where, i % 2 ? 'start' : 'A');
   }
 });
 
-for (const part of [0, 1]) test(`map: the D-pad goes to the right place from everywhere, with every time and mark (${part + 1})`, async () => {
-  const gb = await boot(0), rnd = random(part + 5), slides = new Set<number>();
-  const stand = (i: number) => { gb.set('level', i); gb.set('map_level', i); gb.set('map_x', SPOTS[i].col * 8); gb.set('map_y', SPOTS[i].row * 8); gb.frame(2); };
-  for (let round = 0; round < 3; round++) {
-    LEVELS.forEach((l, i) => { const none = round === 1 || rnd() < 0.4, t = none ? NOT_SOLVED : (rnd() * (l.time || 1000)) | 0; setBest(gb, i, t); });
+for (let world = 0; world < WORLDS; world++) test(`map: on the page of world ${world + 1}, the D-pad goes to the right place from everywhere, with every time and mark`, async () => {
+  const gb = await boot(0), rnd = random(world + 5), ids = idsOf(world);
+  let longest = 0;
+  for (let round = 0; round < 4; round++) {
+    LEVELS.forEach((l, i) => { const none = round === 1 || (round < 3 && rnd() < 0.4), t = none ? NOT_SOLVED : (rnd() * (l.time || 1000)) | 0; setBest(gb, i, t); });
     const best = timesOf(gb);
-    press(gb, 'start');
-    LEVELS.forEach((_, i) => DIRS.forEach((dir, d) => {
-      if ((i * 4 + d + round) % 2 !== part) return;
-      stand(i);
+    press(gb, 'start'); press(gb, 'B'); // to the map
+    for (const dir of ['down', 'down', 'up', 'down', 'down', 'down', 'up', 'up', 'up', 'up', 'up'] as const) { const from = gb.get('map_world'); press(gb, dir); check(gb.get('map_world') === Math.max(0, Math.min(WORLDS - 1, from + (dir === 'up' ? -1 : 1))), `${dir} from world ${from + 1} is wrong`); if (!world) checkMap(gb, `${dir} from world ${from + 1}`, MAP_ON); }
+    if (!world && !round) gb.shot('map');
+    while (gb.get('map_world') !== world) press(gb, 'down');
+    const was = gb.get('level'); // it stays there if that is in this world
+    press(gb, 'A');
+    checkMap(gb, `round ${round}`, PAGE_ON);
+    gb.shot(`page_${world + 1}_${round}`);
+    check(gb.get('level') === (ids.includes(was) ? was : ids.slice(0, 6).find((id) => best[id] === null) ?? ids[0]), `round ${round}: it starts at level ${gb.get('level')}`);
+    const isOpen = (k: number) => ids[k] >= 0 && model.isOpen(ids[k], best);
+    ids.forEach((id, k) => DIRS.forEach((dir, d) => {
+      if (!isOpen(k)) return;
+      gb.set('level', id); gb.set('page_place', k); ['map_x', 'map_y', 'map_r'].forEach((name, i) => gb.set(name, PAGE_SPOTS[k][i]));
+      gb.frame(2);
       gb.hold(dir);
       let frames = 0;
-      for (; frames < 40 && (frames < 3 || gb.get('busy')); frames++) gb.frame();
+      for (; frames < 60 && (frames < 3 || gb.get('busy')); frames++) gb.frame();
       gb.hold();
       settle(gb);
-      const to = nextSpot(i, d, best);
-      check(gb.get('level') === to && gb.get('map_level') === to, `${dir} from level ${i} went to ${gb.get('level')}, not ${to}`);
-      if (to !== i) { slides.add(frames); checkMap(gb, `${dir} from level ${i}`); }
+      longest = Math.max(longest, frames);
+      const to = nextPlace(world, k, d, best);
+      check(gb.get('page_place') === to && gb.get('level') === ids[to], `round ${round}: ${dir} from place ${k} went to ${gb.get('page_place')}, not ${to}`);
+      if (to !== k) checkMap(gb, `round ${round}, ${dir} from place ${k}`, PAGE_ON); // the text only changes with a real move
     }));
-    if (!round) gb.shot(`map_${part + 1}`);
-    stand(0); press(gb, 'down'); // the text only changes with a real move
-    playFromMap(gb, `round ${round}`, 'A');
+    gb.set('level', ids[0]); gb.set('page_place', 1); press(gb, 'left');
+    if (gb.get('page_place')) { gb.set('page_place', 0); gb.set('level', ids[0]); settle(gb); }
+    gb.set('map_x', PAGE_SPOTS[0][0]); gb.frame(40);
+    press(gb, 'A');
+    check(!gb.get('map_on') && gb.get('state') === READY && gb.get('level') === ids[0], `round ${round}: A did not start the level`);
+    checkScreen(gb, `round ${round}, after the page`);
   }
-  check(Math.max(...slides) < 30, `the cursor took ${Math.max(...slides)} frames`);
+  check(longest < 30, `the cursor took ${longest} frames`);
+});
+
+// Wins a level and presses START, and compares every frame of the page that comes up with the model. Gives back what it did, as it changed.
+function watchPage(gb: GameBoy, where: string, act?: (frame: number) => void) {
+  const steps: string[] = [];
+  let before: PageNow | undefined, still = 0, frames = 0;
+  gb.hold('start');
+  for (let i = 0; i < 260 && gb.get('state') !== READY; i++) {
+    gb.frame();
+    if (i === 3) gb.hold();
+    if (gb.get('map_on') !== PAGE_ON) { before = undefined; continue; }
+    act?.(frames);
+    frames++;
+    const now = pageNow(gb), step = `${now.place}${now.closed === undefined ? '' : ' dark'}`;
+    still = steps.at(-1) === step ? still + 1 : 0;
+    if (!still) steps.push(step);
+    // The cursor shows a frame after it moved. The text and the shapes that light up take a few.
+    if (before && still > 6) comparePixels(gb, drawPage({ ...now, at: before.at, wide: before.wide }), gb.pixels(), `${where}, the page's frame ${frames}`);
+    before = now;
+  }
+  return { steps, frames };
+}
+for (const world of [0, 1, 3]) test(`between levels: the page of world ${world + 1} shows what opened, and goes on by itself, and every frame is right`, async () => {
+  const gb = await boot(CUBE, 30, true), ids = idsOf(world), bonus = ids[6], path = [ids[0], ids[1], ids[2], bonus, ids[3], ids[4], ids[5]];
+  menuTo(gb, ROW.MINES); press(gb, 'left'); press(gb, 'A');
+  goToLevel(gb, ids[0]);
+  for (const again of [false, true]) for (const [k, level] of path.slice(0, -1).entries()) {
+    const where = `${labelOf(LEVELS[level])} of world ${world + 1}${again ? ', again' : ''}`, place = ids.indexOf(level), to = ids.indexOf(path[k + 1]);
+    if (again) goToLevel(gb, level);
+    win(gb, where, again ? (k % 2 ? 20 : 90) : 30 + k);
+    const { steps, frames } = watchPage(gb, where);
+    check(steps.join() === `${place}${again || level === bonus ? '' : ' dark'},${to}`, `${where}: the page went ${steps.join()}`);
+    check(frames > 60 && frames < 130, `${where}: the page stayed for ${frames} frames`);
+    settle(gb);
+    check(gb.get('level') === path[k + 1] && gb.get('state') === READY, `${where}: then came level ${gb.get('level')}`);
+    checkScreen(gb, `${where}, the next level`);
+  }
+});
+
+test('between levels: A starts at once, the D-pad stops it, and B goes to the map', async () => {
+  const gb = await boot(CUBE, 30, true), ids = idsOf(0);
+  menuTo(gb, ROW.MINES); press(gb, 'left'); press(gb, 'A');
+  const begin = () => { goToLevel(gb, ids[1]); goToLevel(gb, ids[0]); win(gb, 'the first level', 20); };
+  for (const [key, at] of [['A', 5], ['start', 20], ['A', 45], ['A', 60]] as [Key, number][]) {
+    begin();
+    const { frames } = watchPage(gb, `${key} at ${at}`, (f) => { if (f === at) gb.hold(key); if (f === at + 4) gb.hold(); });
+    gb.hold(); settle(gb);
+    check(frames < at + 6, `${key} after ${at} frames: the page stayed for ${frames}`);
+    check(gb.get('level') === ids[1] && gb.get('state') === READY, `${key} after ${at} frames: the next level did not start`);
+    checkScreen(gb, `${key} after ${at} frames`);
+  }
+  for (const at of [10, 50]) {
+    begin();
+    watchPage(gb, `left at ${at}`, (f) => { if (f === at) gb.hold('left'); if (f === at + 4) gb.hold(); });
+    settle(gb);
+    checkMap(gb, `the D-pad after ${at} frames`, PAGE_ON);
+    check(gb.get('state') === WON && gb.get('level') === ids[0], `the D-pad after ${at} frames did not stop it`);
+    playFromMap(gb, `the D-pad after ${at} frames`);
+  }
+  begin();
+  gb.hold('start'); gb.frame(4); gb.hold(); gb.frame(20); press(gb, 'B');
+  checkMap(gb, 'B on the page', MAP_ON);
+  playFromMap(gb, 'B on the page');
+  // A bonus level that you lose goes on too.
+  goToLevel(gb, ids[6]);
+  nearlyWon(gb, 1); gb.frame(62); settle(gb);
+  check(gb.get('state') === LOST, 'the time did not run out');
+  const { steps } = watchPage(gb, 'a lost bonus level');
+  check(steps.join() === '6,3', `a lost bonus level: the page went ${steps.join()}`);
+  settle(gb);
+  check(gb.get('level') === ids[3] && gb.get('state') === READY, 'a lost bonus level does not go on');
 });
 
 test('map: SELECT goes there after a win or a loss, SELECT and START at any time, and B goes on to the title', async () => {
@@ -388,7 +496,7 @@ test('map: SELECT goes there after a win or a loss, SELECT and START at any time
   const open = (keys: Key[], where: string) => {
     const before = gb.pixels();
     gb.hold(...keys);
-    for (let i = 0; gb.get('map_on') !== 1; i++) { check(i < 30, `${where}: the map did not show`); if (i === 4) gb.hold(); gb.frame(); if (!gb.get('map_on') && gb.get('state') === READY) check(gb.pixels().equals(before), `${where}: the screen changed on the way`); }
+    for (let i = 0; !gb.get('map_on'); i++) { check(i < 30, `${where}: the map did not show`); if (i === 4) gb.hold(); gb.frame(); if (!gb.get('map_on') && gb.get('state') === READY) check(gb.pixels().equals(before), `${where}: the screen changed on the way`); }
     gb.hold();
     settle(gb);
     checkMap(gb, where);
@@ -418,6 +526,7 @@ test('map: SELECT goes there after a win or a loss, SELECT and START at any time
   playFromMap(gb, 'after a loss');
   checkScreen(gb, 'the game after a loss and the map');
   open(['start'], 'the last time');
+  press(gb, 'B'); checkMap(gb, 'B on the page', MAP_ON);
   gb.hold('B'); gb.frame(4); gb.hold(); gb.frame(40);
   await checkTitle(gb, 'B on the map');
   press(gb, 'start');
@@ -476,7 +585,7 @@ for (const { shape, level, name, mines, holes, missing } of FORMS) test(`${name}
     checkScreen(gb, 'after the first cell');
     layouts.add(mine.map(Number).join('')); gaps.add(mark.map((m) => +(m === HOLE)).join(''));
   }
-  check(layouts.size === 6, 'some games had the same mines');
+  check(layouts.size >= (mines < 4 ? 5 : 6), 'some games had the same mines'); // the smallest cube has 560 ways, so two of six match by chance once in a while
   check(!holes || gaps.size === 6, 'some games had the same holes');
 });
 
@@ -842,12 +951,12 @@ function watchCheer(gb: GameBoy, n: number, shot: string) {
   for (const key of ['A', 'B', 'select', 'left'] as const) { gb.hold(key); gb.frame(4); gb.hold(); gb.frame(2); }
   check(gb.get('cheer') === n + 1, 'something other than START went on');
 }
-// On the way to another world, the map shows with the cursor on the last level, and then it goes to the next one.
+// On the way to another world, the map shows with the cursor on the last one, and then it goes to the next one.
 function watchSlide(gb: GameBoy, from: number, where: string) {
-  const at = new Set<string>(), start = SPOTS[from];
+  const at = new Set<string>(), { world } = LEVELS[from];
   for (let i = 0; !gb.get('map_on'); i++) { check(i < 60, `${where}: the map did not show`); gb.frame(); }
-  for (let i = 0; gb.get('busy') || i < 3; i++) { check(i < 140, `${where}: the cursor did not get there`); at.add(`${gb.get('map_x')},${gb.get('map_y')}`); if (i === 6 && gb.get('map_level') === from) checkMap(gb, `${where}, on the way`); gb.frame(); }
-  check(at.has(`${start.col * 8},${start.row * 8}`) && at.size > 4, `${where}: the cursor did not slide from the last level`);
+  for (let i = 0; gb.get('busy') || i < 3; i++) { check(i < 140, `${where}: the cursor did not get there`); at.add(`${gb.get('map_x')},${gb.get('map_y')}`); if (i === 6 && gb.get('map_world') === world) checkMap(gb, `${where}, on the way`, MAP_ON); gb.frame(); }
+  check(at.has(WORLD_SPOTS[world].join()) && at.size > 4, `${where}: the cursor did not slide from the last world`);
   playFromMap(gb, `${where}, then the map`);
 }
 const startNow = (gb: GameBoy) => { gb.hold('start'); gb.frame(4); gb.hold(); };
@@ -1072,11 +1181,16 @@ test('sounds: everything you do makes the right one', async () => {
   const tap = (what: string, key: Key, want: string) => hears(what, want, () => press(gb, key));
   gb.frame(40);
   tap('START on the title', 'start', 'START');
-  tap('a level that is not open', 'right', 'NO');
   tap('the next world', 'down', 'MOVE');
   tap('back to the title', 'B', 'BACK');
   press(gb, 'start');
+  tap('picking a world', 'A', 'START');
+  tap('a level that is not open', 'right', 'NO');
+  tap('back to the map', 'B', 'BACK');
+  press(gb, 'A');
   tap('picking a level', 'A', 'START');
+  tap('back to the page', 'start', 'BACK');
+  press(gb, 'A');
   goToLevel(gb, CUBE);
   const { cursor, view } = read(gb), here = view[cursor], covered = gb.get('mines'), cells = list(gb, 'mark');
   const board = (own: Partial<Record<'mark' | 'count', number>>, mineHere = false) => putBoard(gb, {
@@ -1093,7 +1207,7 @@ test('sounds: everything you do makes the right one', async () => {
   board({}, true); tap('a mine', 'A', 'HIT BLINK BOOM');
   tap('again', 'start', 'START');
   nearlyWon(gb, 50); tap('the best time', 'A', 'BEST');
-  press(gb, 'start'); goToLevel(gb, CUBE);
+  hears('on to the next level', 'START NEXT', () => press(gb, 'start')); goToLevel(gb, CUBE);
   nearlyWon(gb, 60); hears('solving it, skipping the banner and turning at once', 'SOLVED', () => { gb.hold('A'); gb.frame(4); gb.hold(); gb.frame(12); press(gb, 'B'); const { pose } = read(gb); gb.hold('left'); gb.frame(4); gb.hold(); check(gb.get('sound_now'), 'the tune was over already'); settle(gb); check(read(gb).facing.join() !== '0,1,2,3,4,5' || read(gb).pose !== pose, 'it did not turn'); });
 
   const bonus = LEVELS.findIndex((l) => !l.number);
@@ -1105,8 +1219,8 @@ test('sounds: everything you do makes the right one', async () => {
   const last = LEVELS.findLastIndex((l) => l.number), before = LEVELS.findLastIndex((l) => l.number && l.world < LEVELS[last].world);
   goToLevel(gb, before);
   nearlyWon(gb, 20); press(gb, 'A'); press(gb, 'left');
-  hears('on to another world', 'BACK NEXT', () => { press(gb, 'start'); gb.frame(90); });
-  press(gb, 'A');
+  hears('on to another world', 'START NEXT', () => { press(gb, 'start'); gb.frame(90); });
+  press(gb, 'A'); press(gb, 'A');
   LEVELS.forEach((_, i) => { if (i !== last) setBest(gb, i, 30); });
   goToLevel(gb, last);
   nearlyWon(gb, 20); press(gb, 'A');

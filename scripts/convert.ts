@@ -8,7 +8,8 @@ import * as model from './model.ts';
 import type { Colour, Picture, Pose } from './model.ts';
 import { BG_PALETTES, CELLS, D, FONT, LEVELS, NEAR, PICTURE_NAMES, SHAPES, SPRITE_PALETTES, THEMES, TURN_STEPS } from './model.ts';
 import * as cheer from './cheer.ts';
-import { MAP_FIRST, MARK_FIRST, SPOTS, mapData } from './map.ts';
+import { MAP_FIRST, MARK_FIRST, SPOTS, WORLD_SIZE, WORLD_SPOTS, mapData } from './map.ts';
+import * as page from './page.ts';
 import * as title from './title.ts';
 import { titleData } from './titledata.ts';
 
@@ -385,7 +386,7 @@ const themesAt = store(mapOf((t) => [...[false, true].flatMap((open) => faces.fl
   })))).flat());
 const turnColoursAt = store(mapOf((t) => plans.flatMap((p) => [0, 1, 2].flatMap((i) => faces.flatMap((f) => [false, true].flatMap((open) => word(rgb(model.turnColour(p, i, f, open, t)))))))).flat());
 if (turnColoursAt.bank !== themesAt.bank) throw new Error('the colours have to be in one bank');
-const cheers = cheer.cheerData({ store, bytes, rgb, firstSpark: SPARK_TILE }), map = mapData({ store, bytes, rgb });
+const cheers = cheer.cheerData({ store, bytes, rgb, firstSpark: SPARK_TILE }), map = mapData({ store, bytes, rgb }), pages = page.pageData({ store, bytes, rgb, blank: place(0) });
 
 /* ---- Output ---- */
 const arrays: [type: string, name: string, data: (number | string)[]][] = [], put = (name: string, data: (number | string)[], type = 'uint8_t') => arrays.push([type, name, data]);
@@ -418,6 +419,7 @@ put('backdrops', backs.map((to) => `{${to.map((at) => `(const uint8_t *)${at}`)}
 put('shapes', SHAPES.map((s, i) => { const d = different.indexOf(shapes[i]); return `{"${s.name.padEnd(7)}",${s.mines},${s.holes || 0},${model.BACK_NAMES.indexOf(model.usual(i).back)},${backsOf[d]},gone+${goneAt[i]},${shapes[i].cells},${sum(different.slice(0, d).map((g) => g.poses.length))},${nearAt[d].bank},(const uint8_t *)${nearAt[d].at}}`; }), 'shape_t');
 
 const places = (list: { bank: number; at: number }[]) => list.map(({ bank, at }) => `{${bank},(const uint8_t *)${at}}`);
+const stillOf = (c: { map: { bank: number; at: number }; tiles: { bank: number; at: number }; count: number; colours: number[] }) => `{${c.map.bank},(const uint8_t *)${c.map.at},${c.tiles.bank},(const uint8_t *)${c.tiles.at},${c.count},{${c.colours}}}`;
 const IN_WORLD = Math.max(...Array.from({ length: model.WORLDS }, (_, n) => cheer.levelsOf(n).length));
 const farArrays: typeof arrays = [['far_t', 'title_scenes', places(titles.film)], ['far_t', 'title_rays', places(titles.rays)], ['far_t', 'title_floors', places(titles.floor)], ['far_t', 'title_fixed', places(titles.fixed)],
   ['far_t', 'title_maps', places(titles.maps)], ['uint16_t', 'title_tones', titles.tones],
@@ -427,17 +429,17 @@ const farArrays: typeof arrays = [['far_t', 'title_scenes', places(titles.film)]
   ['uint8_t', 'icon_tiles', [...model.ICONS.flatMap((icon) => spriteTile(model.iconSprite(icon).pixels.map(([x, y]) => [x, y, 1]))), ...model.ARROWS.flatMap((art, i) => spriteTile(art.flatMap((r, y) => [...r].flatMap((c, x): [number, number, number][] => (c === '.' ? [] : [[x, y, c === '#' ? 1 : i === 2 ? 3 : 2]]))))), ...cheers.sparkTiles]],
   ['uint8_t', 'last_picture', [...lastPicture, ...starTile]], // for a loss, then for a win
   ['level_t', 'levels', LEVELS.map((l) => `{${l.shape},${l.theme},${model.BACK_NAMES.indexOf(l.back)},${l.world},${l.number},${l.time}}`)],
-  ['cheer_t', 'cheers', cheers.cheers.map((c) => `{${c.map.bank},(const uint8_t *)${c.map.at},${c.tiles.bank},(const uint8_t *)${c.tiles.at},${c.count},{${c.colours}}}`)], ['far_t', 'fire_film', places([cheers.film])], ['uint16_t', 'fire_colours', cheers.colours],
+  ['still_t', 'cheers', cheers.cheers.map(stillOf)], ['far_t', 'fire_film', places([cheers.film])], ['uint16_t', 'fire_colours', cheers.colours],
   ['uint8_t', 'cheer_levels', Array.from({ length: cheer.CHEERS }, (_, n) => fill(n === cheer.END ? cheer.bonuses : cheer.levelsOf(n), IN_WORLD, 255)).flat()], ['uint16_t', 'cheer_places', Array.from({ length: cheer.CHEERS }, (_, n) => fill(cheer.placesOf(n).map(([col, row]) => row * 32 + col), IN_WORLD, 0)).flat()],
-  ['far_t', 'map_data', places([map.map, map.tiles])], ['uint16_t', 'map_colours', map.colours], ['uint8_t', 'map_corner', map.corner],
-  ['uint8_t', 'banner_in', model.BANNER_IN], ['uint8_t', 'banner_up', model.BANNER_UP],
-  ['map_spot_t', 'map_spots', SPOTS.map((s) => `{${s.col * 8},${s.row * 8},${s.row * 32 + s.col},{${s.to}}}`)]];
+  ['still_t', 'stills', [...pages, map].map(stillOf)], ['uint8_t', 'map_corner', map.corner], ['uint8_t', 'world_spots', WORLD_SPOTS.flat()], ['uint16_t', 'map_places', SPOTS.map((s) => s.row * 32 + s.col)],
+  ['uint8_t', 'page_spots', page.PAGE_SPOTS.flat()], ['uint8_t', 'page_ways', page.PAGE_WAYS.flat()], ['uint8_t', 'page_times', page.TIMES.flat()], ['uint8_t', 'page_levels', WORLD_SPOTS.flatMap((_, w) => page.idsOf(w).map((id) => id & 255))],
+  ['uint8_t', 'banner_in', model.BANNER_IN], ['uint8_t', 'banner_up', model.BANNER_UP]];
 
 const defines = { TILE_BLANK: place(0), SPRITE_TILE_COUNT: sprites.length, BLAST_TILE_COUNT: blastTiles.length, MORE_FIRST, MORE_TILE_COUNT: more.length + 1, TILE_BANK: first.number,
   CELLS, NEAR, NEAR_LEFT: model.NEAR_LEFT, SHAPE_COUNT: SHAPES.length, PICTURE_COUNT: PICTURE_NAMES.length, LOOK_PICTURE: BASES.length - 1,
   PIC_FLAG: PIC('flag'), PIC_MINE: PIC('mine'), PIC_CROSS: PIC('cross'), PIC_DOT: PIC('dot'), PIC_BOOM: PIC('boom'), PIC_BLAST: PIC('blast'),
   HIDDEN_COL: model.HIDDEN_AT.col, HIDDEN_WIDTH: hidden.length, HIDDEN_FIRST: place(hidden[0]), WORLD_COL: model.WORLD_AT.col, CLEAR_WIDTH: clear.length, SPRITE_WHITE_POLE: whitePole, SPRITE_CURSOR: cursorFirst, BACK_FIRST: place(backFirst), BACK_TILES: model.BACK_TILES, BACK_COUNT: model.BACK_NAMES.length, RIM_FIRST, ICON_FLAG: place(iconFlag.tile), ICON_FLAG_ATTR: iconFlag.attr,
-  TURN_STEPS, TURN_COLOURS: model.TURN_PALETTES.length * 4, FIRST_PART, SECOND_TILE, ICON_TILE, ICONS: model.ICONS.length, ARROW_TILE, ARROWS: model.ARROW_PLACES.length, ARROW_INK: model.ARROW_INK, OTHER_TILES: 128 - ICON_TILE, LEVELS: LEVELS.length, WORLDS: model.WORLDS, THEMES: THEMES.length, IN_WORLD, MAP_FIRST, MARK_FIRST, MAP_TILE_COUNT: map.count,
+  TURN_STEPS, TURN_COLOURS: model.TURN_PALETTES.length * 4, FIRST_PART, SECOND_TILE, ICON_TILE, ICONS: model.ICONS.length, ARROW_TILE, ARROWS: model.ARROW_PLACES.length, ARROW_INK: model.ARROW_INK, OTHER_TILES: 128 - ICON_TILE, LEVELS: LEVELS.length, WORLDS: model.WORLDS, THEMES: THEMES.length, IN_WORLD, MAP_FIRST, MARK_FIRST, WORLD_SIZE, STAR_COL: page.STAR_AT[0], STAR_ROW: page.STAR_AT[1], HEAD_ROW: page.HEAD, NAME_ROW: page.NAME, LIT_ATTR: 8 | page.P.LIT, DARK_ATTR: 8 | page.P.DARK, GOLD_ATTR: page.P.GOLD, CURSOR_PALETTE: page.P.CURSOR,
   THEME_BANK: themesAt.bank, THEME_TURNS: plans.length * 3 * 6 * 2, FIRE_STEPS: cheer.FIRE_STEPS, FIRE_FRAMES: cheer.FIRE_FRAMES, FIRE_EVERY: cheer.FIRE_EVERY, FIRE_BYTES: cheer.SPARKS_AT_ONCE * 4, TOTAL_ROW: cheer.TOTAL_ROW, TOTAL_COL: cheer.TOTAL_COL,
   COLOUR_ONE: rgb(model.colourOf('n1')), COLOUR_RED: rgb(model.colourOf('n3')), COLOUR_WHITE: rgb(model.colourOf('white')),
   BACK_RED: rgb(model.RED_BACK), BACK_EMBER: rgb(model.EMBER_BACK), COLOUR_MINE: rgb(model.EMBER_MINE), COLOUR_BLAST: rgb(model.EMBER_BLAST), TEXT_TOP: model.TEXT_TOP,
@@ -496,8 +498,7 @@ typedef struct { uint8_t bank; const uint8_t *at; } far_t;     /* something in a
  * and fits_background says for each kind of cell which pictures can go in the background. */
 typedef struct { uint16_t covered[18], open[18], sprites[32], back, text, red, star, shade; uint8_t sprite_palette[${PICTURE_NAMES.length}], fits_background[${4 * PICTURE_NAMES.length}]; } theme_t;
 typedef struct { uint8_t shape, theme, back, world, number, time; } level_t;     /* number is 0 for a bonus level. time is 0 if the clock counts up */
-typedef struct { uint8_t map_bank; const uint8_t *map; uint8_t tile_bank; const uint8_t *tiles; uint8_t tile_count; uint16_t colours[32]; } cheer_t;
-typedef struct { uint8_t x, y; uint16_t at; uint8_t to[4]; } map_spot_t;       /* at is its place in the tile map. to is for up, down, left and right */
+typedef struct { uint8_t map_bank; const uint8_t *map; uint8_t tile_bank; const uint8_t *tiles; uint8_t tile_count; uint16_t colours[32]; } still_t;     /* a whole screen that is not a level */
 /* One moment of the computer's game on the title. After this come the addresses of its tiles, then the squares, each with how far it
  * is past the last one, its tile and its colours, and then the sprites. */
 typedef struct { uint8_t frames, whole, tile_count, square_count, sprite_count; uint16_t colours[28]; } scene_t;

@@ -57,7 +57,7 @@ void send_all(uint8_t rom_bank, uint8_t bank, uint8_t tile, const uint8_t *from,
 /* Stays until START is pressed, and leaves the screen dark, without the game's tiles. */
 void show_cheer(uint8_t n) BANKED {
     static const palette_color_t dark[32];
-    const cheer_t *it = cheers + n;
+    const still_t *it = cheers + n;
     uint8_t i;
     busy = 1;
     vsync();

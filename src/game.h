@@ -83,6 +83,7 @@ void draw_burst(uint8_t n);
 #define FREE       255
 #define NOT_SOLVED 0xFFFF
 extern uint8_t level, limit, new_best, safe_total;
+extern uint8_t first_time;          /* after a win, whether the level had not been solved before */
 extern uint16_t best[LEVELS];
 extern char label[6];
 void choose_level(void) BANKED;
@@ -96,7 +97,7 @@ uint8_t next_level(void) BANKED;
 extern uint8_t banner;              /* win.c. BANNER_ON while it is there, BANNER_UP once SOLVED! is in its place, and 0 once the stars show too */
 enum { BANNER_ON = 1, BANNER_UP };
 void show_banner(void) BANKED;
-uint8_t show_map(uint8_t from) BANKED;              /* map.c */
+uint8_t show_map(uint8_t from, uint8_t page) BANKED;                /* map.c */
 void show_cheer(uint8_t n) BANKED;                  /* cheer.c. The next one can only be called from CODE_BANK */
 void send_all(uint8_t rom_bank, uint8_t bank, uint8_t tile, const uint8_t *from, uint8_t count);
 #define ROWS_18 (18 * 32)                           /* a whole screen of a tile map */
