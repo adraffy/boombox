@@ -20,6 +20,13 @@ extern uint8_t sound_now, sound_left;   /* the one that is playing, and for how 
 void sound_init(void);                  /* swap in CODE_BANK before calling these two */
 void next_notes(void);
 void sound_tick(void);                  /* far.c */
-extern uint8_t sound_hold;              /* 0, or one of these. HELD_UP if there is a frame to catch up with */
-enum { HOLDING = 1, HELD_UP };
+void play_due(void);                    /* call this after sending something between frames, unless read_keys comes next */
+void next_frame(void);                  /* waits for the next one, like vsync(), to send something */
+extern volatile uint8_t sound_hold;     /* 1 from there until play_due */
+
+extern volatile uint8_t music_now;      /* 0 if there is none, or TITLE_TUNE, or WORLD_TUNE and the world */
+extern uint8_t music_wait, music_bank;  /* how many frames until what comes next */
+extern const uint8_t *music_at, *music_loop;
+#define WORLD_TUNE (TITLE_TUNE + 1)
+void play_music(uint8_t n) BANKED;      /* goes on if that one is playing. Any other starts from its beginning */
 #endif

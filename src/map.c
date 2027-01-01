@@ -52,24 +52,27 @@ static void start_screen(uint8_t n) {
     const still_t *it = stills + n;
     busy = 1;
     if (map_on) {
-        vsync();
+        next_frame();
         LCDC_REG &= ~LCDCF_OBJON;
         set_bkg_palette(0, 8, dark);
+        play_due();
     }
     send_all(it->tile_bank, 1, MAP_FIRST, it->tiles, it->tile_count);
     far_copy(it->map_bank, MAP_TILES, it->map, ROWS_18);
     screen = hidden_screen();
-    vsync();
+    next_frame();
     send(VBK_TILES, screen, MAP_TILES, ROWS_18 / 16);
     VBK_REG = 1;
     set_sprite_data(0, 1, map_corner);      /* not send(), which needs data at a multiple of 16 */
     VBK_REG = 0;
+    play_due();
     far_copy(it->map_bank, MAP_TILES, it->map + ROWS_18, ROWS_18);
 }
 
 static void send_attrs(void) {
-    vsync();
+    next_frame();
     send(VBK_ATTRIBUTES, screen, MAP_TILES, ROWS_18 / 16);
+    play_due();
 }
 
 static void place_cursor(void) {
@@ -170,6 +173,7 @@ static uint8_t pick_world(uint8_t from) {
     map_x = spot[0];
     map_y = spot[1];
     map_r = WORLD_SIZE;
+    play_music(WORLD_TUNE + map_world);
     show_screen(WORLDS, 0);
     for (;;) {
         moving = slide(world_spots + (uint8_t)(map_world << 1), WORLD_SIZE, 10);
@@ -189,6 +193,7 @@ static uint8_t pick_world(uint8_t from) {
         if (map_world != i) {
             busy = 1;
             if (direction != NONE) play(SOUND_MOVE);
+            play_music(WORLD_TUNE + map_world);
             write_map();
         }
     }
@@ -264,6 +269,7 @@ static uint8_t pick_level(uint8_t from) {
     const uint8_t *spot, *at = page_times;
     uint8_t i, n, direction, waiting = 0, staying = 0, moving;
     map_world = levels[level].world;
+    play_music(WORLD_TUNE + map_world);
     page_closed = page_gold = NONE;
     if (from != level) {
         waiting = WAIT_FRAMES;

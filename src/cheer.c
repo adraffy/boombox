@@ -49,8 +49,9 @@ void send_all(uint8_t rom_bank, uint8_t bank, uint8_t tile, const uint8_t *from,
         n = tile < 128 ? 128 - tile : MOST_TILES;
         if (n > MOST_TILES) n = MOST_TILES;
         if (n > count) n = count;
-        vsync();
+        next_frame();
         far_send(rom_bank, bank, (uint8_t *)((tile < 128 ? 0x9000 : 0x8000) + ((uint16_t)tile << 4)), from, n);
+        play_due();
     }
 }
 
@@ -68,11 +69,13 @@ void show_cheer(uint8_t n) BANKED {
     send_all(it->tile_bank, 0, 0, it->tiles, it->tile_count);
     far_copy(it->map_bank, MAP_TILES, it->map, ROWS_18);
     write_times(n);
-    vsync();
+    next_frame();
     send(VBK_TILES, (uint8_t *)0x9800, MAP_TILES, ROWS_18 / 16);
+    play_due();
     far_copy(it->map_bank, MAP_TILES, it->map + ROWS_18, ROWS_18);
-    vsync();
+    next_frame();
     send(VBK_ATTRIBUTES, (uint8_t *)0x9800, MAP_TILES, ROWS_18 / 16);
+    play_due();
     LCDC_REG &= ~(LCDCF_BG9C00 | LCDCF_BG8000);
     set_sprite_palette(0, 4, fire_colours);
     play(n == WORLDS ? SOUND_END : SOUND_WORLD);

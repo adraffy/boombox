@@ -14,9 +14,16 @@ const WHEN: Record<string, string> = {
 };
 const RATE = 44100;
 
+// Stops the title's music before its first note, to hear only the sounds.
+export function withoutMusic(gb: Awaited<ReturnType<typeof boot>>) {
+  gb.frame(10); // until then there is anything in the memory
+  while (gb.get('music_now') !== 1) gb.frame();
+  gb.set('music_now', 0);
+}
 // Records one sound, and a little of the quiet after it.
 export async function record(number: number, game = loadGame('boombox')) {
   const gb = await boot(game);
+  withoutMusic(gb);
   gb.frame(60);
   gb.tape = [];
   gb.set('sound_next', number);

@@ -14,7 +14,7 @@ SRC := $(sort $(wildcard src/*.c src/*.s))
 
 all: $(ROM)
 
-build/art.c: scripts/convert.ts scripts/model.ts scripts/title.ts scripts/titledata.ts
+build/art.c: $(addprefix scripts/,convert.ts model.ts cheer.ts map.ts page.ts music.ts title.ts titledata.ts)
 	$(BUN) scripts/convert.ts build
 
 # -yC: Game Boy Color only.  -yt0x19: MBC5 cartridge.  -yoA: as big as it needs to be.

@@ -8,6 +8,7 @@
  * This file is in CODE_BANK, so it cannot use anything in another bank. */
 #pragma bank 1
 #include "game.h"
+#include "sound.h"
 
 void change_text(void);             /* both in text_asm.s */
 void end_band(void);
@@ -40,7 +41,7 @@ static void make_band(void) {
 
 /* For one frame. */
 static void put_banner(uint8_t x, uint8_t y) {
-    vsync();
+    next_frame();
     WX_REG = x + 7;
     WY_REG = y;
     LYC_REG = y + BANNER_TALL - 1;
@@ -53,7 +54,7 @@ static void put_banner(uint8_t x, uint8_t y) {
 void show_banner(void) BANKED {
     uint8_t *to = hidden_screen(), n;
     make_band();
-    vsync();
+    next_frame();
     far_send(BACK_BANK, VBK_TILES, (uint8_t *)(0x8000 + WIN_TITLE * 16), solved_tiles, SOLVED_TILE_COUNT);
     far_send(BACK_BANK, VBK_TILES, (uint8_t *)(0x9000 + LOW_FIRST * 16), low_tiles, LOW_TILE_COUNT);
     send(VBK_TILES, to, BAND, BANNER_ROWS * 2);
@@ -61,7 +62,7 @@ void show_banner(void) BANKED {
     if (to == (uint8_t *)0x9C00) LCDC_REG |= LCDCF_WIN9C00;
     else LCDC_REG &= ~LCDCF_WIN9C00;
     read_keys();
-    vsync();                                /* the rays come after the banner, but there is time for their tiles now */
+    next_frame();                           /* the rays come after the banner, but there is time for their tiles now */
     far_send(BACK_BANK, VBK_TILES, (uint8_t *)(0x8000 + RAY_FIRST * 16), ray_tiles, RAY_ART_COUNT);
     read_keys();
     remove_LCD(change_text);
@@ -73,7 +74,7 @@ void show_banner(void) BANKED {
     put_banner(0, 0);
     banner = BANNER_UP;
     draw_top();                             /* under the banner */
-    vsync();
+    next_frame();
     LCDC_REG &= ~LCDCF_WINON;
     banner_x = 160;
     set_interrupts(VBL_IFLAG);

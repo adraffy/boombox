@@ -1,5 +1,5 @@
 /* Sound effects. Each is a list of notes, and sound_tick (far.c) plays them, once a frame. Channel 1 has the beeps and channel 4 the noise.
- * Only tunes use channel 2 too. Channels 2 and 3 are for music, if there is any one day.
+ * Only tunes use channel 2 too. Channels 2 and 3 are for the music, which music.ts makes. On the title it has all four.
  *
  * To hear them all: bun scripts/sounds.ts
  *
@@ -7,6 +7,7 @@
 #pragma bank 1
 #include <gb/gb.h>
 #include "sound.h"
+#include "art.h"
 
 /* The playtest reads these. */
 volatile uint8_t sound_next;
@@ -79,6 +80,22 @@ void sound_init(void) {
     NR51_REG = 0xFF;
     NR50_REG = 0x55;
     add_VBL(sound_tick);
+}
+
+#define MUSIC_DELAY 30      /* frames, so that the sound that came with it is over */
+void play_music(uint8_t n) BANKED {
+    const far_t *it = tunes + n - 1;
+    if (n == music_now) return;
+    NR32_REG = 0;                                   /* the bass does not stop by itself */
+    if (music_now == TITLE_TUNE) NR12_REG = 0x08, NR14_REG = 0x80;
+    if (music_now && sound_now < FIRST_TUNE) NR22_REG = 0x08, NR24_REG = 0x80;
+    music_now = 0;
+    if (!n) return;
+    music_bank = it->bank;
+    music_at = it->at;
+    music_loop = it->at + TUNE_START;
+    music_wait = MUSIC_DELAY;
+    music_now = n;
 }
 
 /* Starts a new sound, or goes on with the last one. This is between frames, when there is the least time, so it has to be quick. */

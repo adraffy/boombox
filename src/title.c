@@ -91,6 +91,7 @@ uint8_t show_title(void) {
 
     title_floor = title_ray = title_tone = title_scene = rays_waiting = band = half = 0;
     title_press = 1;
+    play_music(TITLE_TUNE);
     set_sprite_data(PIC_STAR - 1, 1, last_picture + 16);
     vsync();                            /* none of these wait if the screen is off */
     LCDC_REG &= ~LCDCF_OBJON;
@@ -152,7 +153,7 @@ uint8_t show_title(void) {
             half = !half;
             stage = IDLE;
         } else {
-            vsync();
+            next_frame();
             if (!floor_left) {
                 if (++title_floor == FLOOR_STEPS) title_floor = 0;
                 send_floor();
@@ -193,6 +194,7 @@ uint8_t show_title(void) {
         }
     } while (!(pressed & J_START));
 
+    play_music(0);
     play(SOUND_START);
     busy = 1;                           /* until the game is ready */
     vsync();

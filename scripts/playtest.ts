@@ -6,7 +6,8 @@ import type { Title } from './title.ts';
 import type { Board, Colour } from './model.ts';
 import { COVERED, FLAGGED, HOLE, LEVELS, LOST, NEAR_LEFT, OPENED, PLAY, READY, SHAPES, THEMES, WON, WORLDS, goneFrom, labelOf, poseOf, random, shapeOf, turned, usual } from './model.ts';
 import * as cheer from './cheer.ts';
-import { SOUND_NAMES } from './sounds.ts';
+import { SOUND_NAMES, withoutMusic } from './sounds.ts';
+import { TITLE_TUNE, TUNES, TUNE_START, framesOf, tuneBytes, writesOf } from './music.ts';
 import { WORLD_SPOTS, drawMap } from './map.ts';
 import { PAGE_SPOTS, drawPage, idsOf, nextPlace, type PageNow } from './page.ts';
 
@@ -1216,8 +1217,73 @@ test('it answers quickly, and holding a direction repeats', async () => {
   return `at most ${worst} frames to draw`;
 });
 
+/* ---- Music ---- */
+const tuneNow = (gb: GameBoy) => gb.get('music_now') - TITLE_TUNE, word = (gb: GameBoy, name: string) => gb.get(name) | (gb.get(name, 1) << 8);
+// Which frame of a tune the game is at.
+function tuneFrame(gb: GameBoy): number {
+  const bytes = tuneBytes(TUNES[tuneNow(gb)]), to = word(gb, 'music_at') - word(gb, 'music_loop') + TUNE_START;
+  let frame = 0;
+  for (let i = TUNE_START; i < to; i++) if (bytes[i] & 128) frame += bytes[i] & 127; else i++;
+  return frame - gb.get('music_wait');
+}
+// Does something, and checks that the music went on by a frame for each one that passed.
+function keepsTime(gb: GameBoy, where: string, act: () => void) {
+  const tune = tuneNow(gb), from = tuneFrame(gb), start = gb.frames;
+  act();
+  check(tuneNow(gb) === tune, `${where}: the tune changed`);
+  const round = framesOf(TUNES[tune]), late = ((gb.frames - start - (tuneFrame(gb) - from)) % round + round) % round;
+  check(late < 2 || late === round - 1, `${where}: the music is ${late} frames late after ${gb.frames - start}`);
+}
+
+test('music: the title and every world have their own, it is all there, and it goes round', async () => {
+  const gb = await bootRom(game);
+  gb.frame(60);
+  for (const [n, tune] of TUNES.entries()) {
+    if (n === 1) press(gb, 'start'); else if (n) press(gb, 'down');
+    check(tuneNow(gb) === n, `${tune.name} is not playing on ${n ? `world ${n}` : 'the title'}`);
+    const bytes = tuneBytes(tune), at = gb.get('music_bank') * 0x4000 + word(gb, 'music_loop') - 0x4000 - TUNE_START;
+    check(game.rom.subarray(at, at + bytes.length).equals(Buffer.from(bytes)), `${tune.name} is not what it should be`);
+    check(!n || writesOf(tune).flat().every(([register]) => register > 0x14 && register < 0x1f), `${tune.name} uses a channel that the sounds need`);
+    gb.frame(40);
+    gb.loudest = 0;
+    keepsTime(gb, tune.name, () => gb.frame(framesOf(tune) + 100));
+    check(gb.loudest > 20, `${tune.name} is silent`);
+  }
+});
+
+for (const world of [0, 2, 3]) test(`music: in world ${world + 1} it keeps time whatever you do, and stops when a game is over`, async () => {
+  const gb = await boot(CUBE, 30, true), ids = idsOf(world), goesOn = (where: string) => { check(tuneNow(gb) === world + 1, `${where}: the wrong tune`); keepsTime(gb, where, () => gb.frame(50)); };
+  const isOver = (where: string) => {
+    check(!gb.get('music_now'), `${where}: the music goes on`);
+    while (gb.get('sound_now')) gb.frame();
+    gb.frame(120); gb.loudest = 0; gb.frame(20);
+    check(!gb.loudest, `${where}: something is still on`);
+  };
+  menuTo(gb, ROW.MINES); press(gb, 'left'); press(gb, 'A');
+  goToLevel(gb, ids[0]);
+  check(tuneNow(gb) === world + 1, 'the tune of the world is not playing');
+  gb.frame(40);
+  keepsTime(gb, 'playing', () => {
+    for (const key of ['left', 'up', 'select', 'select', 'B', 'B'] as const) { press(gb, key); checkScreen(gb, key); }
+    for (const way of ['left', 'up', 'right', 'down', 'left', 'left'] as const) { turnBy(gb, way); checkScreen(gb, `a turn ${way}`); }
+  });
+  keepsTime(gb, 'to the page and back', () => { gb.hold('select', 'start'); gb.frame(4); gb.hold(); gb.frame(60); settle(gb); press(gb, 'A'); });
+  win(gb, 'the first level', 30);
+  isOver('after a win');
+  gb.frame(300);
+  isOver('while the shape turns by itself');
+  press(gb, 'start'); settle(gb); gb.frame(40);
+  goesOn('the next level');
+  nearlyWon(gb, 9); goTo(gb, read(gb).mine.indexOf(true)); press(gb, 'A');
+  check(gb.get('state') === LOST, 'that was not a mine');
+  isOver('after a loss');
+  press(gb, 'start'); gb.frame(40);
+  goesOn('trying again');
+});
+
 for (const part of [0, 1]) test(`sounds: each one can be heard, and then it stops (${part + 1})`, async () => {
   const gb = await bootRom(game);
+  withoutMusic(gb);
   gb.frame(40);
   for (const [n, name] of SOUND_NAMES.entries()) if (n && n % 2 === part) {
     gb.loudest = 0;

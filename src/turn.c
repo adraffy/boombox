@@ -10,6 +10,7 @@
  *
  * Each picture is in some bank of the cartridge, so this file has to be in the first 16 KB. addbanks.ts checks that. */
 #include "game.h"
+#include "sound.h"
 
 const turn_square_t *next_square;       /* where build_squares has got to */
 uint8_t *next_attr;
@@ -92,14 +93,14 @@ void play_turn(uint8_t which) {
         next_tile = middle ? 0 : 128;
         n = p.count < FIRST_PART ? p.count : FIRST_PART;
         build_squares(n);
-        vsync();
+        next_frame();
         send(1, middle ? (uint8_t *)0x8000 : (uint8_t *)0x8800, TURN_TILES, n);
         read_keys();
 
         if (middle) next_tile = SECOND_TILE;
         n = p.count - n;
         if (n) build_squares(n);        /* a small shape has none left */
-        vsync();                        /* but it should not turn any faster */
+        next_frame();                   /* but it should not turn any faster */
         if (n) send(!middle, middle ? (uint8_t *)(0x8000 + SECOND_TILE * 16) : (uint8_t *)(0x8800 + FIRST_PART * 16), TURN_TILES, n);
         read_keys();
 

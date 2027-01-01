@@ -34,6 +34,7 @@ scripts/model.ts      shapes, levels, colours, pictures, which cells touch, turn
 scripts/cheer.ts      the screens after a world and at the end, with their fireworks
 scripts/map.ts        the map, where you pick a world
 scripts/page.ts       the page of each world, where you pick a level
+scripts/music.ts      the tunes, written as notes, and how they become what the game plays
 scripts/title.ts      the title screen: its letters, rays, floor and colours, and the games the computer plays on it
 scripts/convert.ts    turns model.ts into build/art.c, build/art1.c, build/art.h and build/banks.bin
 scripts/titledata.ts  the same for title.ts
@@ -54,7 +55,7 @@ src/burst.c           the shape coming apart when you hit a mine, with burst_asm
 src/text_asm.s        gives the text its own colour after a loss
 src/title.c           shows the title, with title_asm.s
 src/debug.c           the debug menu
-src/far.c             copies things from other banks for the files in the second bank: rules, words, win, cheer, map, title, debug and sound. Also plays the sounds, once a frame
+src/far.c             copies things from other banks for the files in the second bank: rules, words, win, cheer, map, title, debug and sound. Also plays the music and the sounds, once a frame
 src/sound.c           the notes of every sound effect
 tools/player/         the emulator, and a page to play in a browser. Not ours: see the licenses there
 ```
@@ -69,7 +70,8 @@ tools/player/         the emulator, and a page to play in a browser. Not ours: s
 - The map has a row for each world, and the cursor picks one. All worlds can be started. A or START opens the page of that world, with its six shapes, your times and a star for the bonus level, and there you pick a level. The star is between the two levels it comes between, and it is grey, with no name, until you solve the one before it. Each level opens the next one, and the bonus level holds nothing up. `isOpen` in `model.ts` and `is_open` in `map.c` say which are open. The debug menu can go to any of them.
 - Between levels the page comes up by itself: what you just opened lights up, the cursor goes there, and it starts. A or START skips that, and the D-pad stops it so that you can pick another. After the last level of a world it is the map instead. Trying again after a loss goes straight to the game.
 - The map and the pages borrow the video memory of the turning pictures, so the game's tiles stay, and they are drawn on the hidden screen like a level. Going from one to the other takes a few dark frames. `PAGE_SPOTS` and `PAGE_WAYS` in `page.ts` say where each level is and where the D-pad goes from there.
-- A sound is a list of notes in `sound.c`, and `play(SOUND_...)` starts one from anywhere. `sound_tick` plays the notes, once a frame, as soon as the screen is drawn. Channels 2 and 3 are kept for music, but tunes (`FIRST_TUNE` and after) use 2 as well. Only another tune can cut a tune short. The tests check that everything you do makes the right sound, and that each one stops.
+- A sound is a list of notes in `sound.c`, and `play(SOUND_...)` starts one from anywhere. Short tunes (`FIRST_TUNE` and after) use channel 2 as well as 1, and the music leaves out its notes there until they are over. Only another tune can cut a tune short. The tests check that everything you do makes the right sound, and that each one stops.
+- The music is in `TUNES` in `music.ts`: one for the title, and then one for each world. `play_music` starts one, or goes on if it is already playing, so it keeps going from the map to the page and into the game. It stops when a game is over, and the next one starts it again. The title's tune has all four channels, and the others only 2 and 3. A tune is a list of registers to write and how many frames to wait, so the game does not know about notes: see `tuneBytes`. The user picked the tune of the title, and is still trying the others.
 - The arrows in the bottom-right corner show which way the D-pad moves the cursor, since that depends on the side it is on: see `ARROW_WAYS`. They are five sprites, they stay during a turn, and they go when the game is over. They come last, and are left out if there is no room for all five.
 - `WORLD` is above the level's name only until the first press. The user thought it could be noisy during a game. It takes turns in the same tiles with the small `HIDDEN`, which only shows during one.
 - The flags left and the clock are in the corners, a pixel lower than other text so that they don't touch the edge. Most of their digits are others turned over, so they need only three tiles more: see `HIGH_DIGITS` in `model.ts` before changing the font.
@@ -92,9 +94,9 @@ tools/player/         the emulator, and a page to play in a browser. Not ours: s
 - The rays have the colour of the open cells on the top (`Rt`), which a win has no other use for but holes.
 - 40 sprites, and only ten on a line. Whatever matters most goes first.
 - There are two places for code: the first 16 KB, which is always there, and bank 1 (`#pragma bank 1`), which goes away while another bank is swapped in. Code in bank 1 can call the first, but not anything there that swaps banks, except through `far.c`. The first is the fuller of the two, so put new code in bank 1 if you can. `make` says how much room each has.
-- The cartridge has 128 banks, and four are left. The user wants room kept for music. `make` lists what takes the space: nearly all of it is turning pictures, about 40 KB for each way a shape can look. There are about 220 KB more in the gaps at the ends of banks that nothing uses yet: `store` in `convert.ts` only looks in the last few banks. `SLIVER` in `model.ts` trades how good the turns look for space.
+- The cartridge has 128 banks, and four are left. The user wants room kept for more music. `make` lists what takes the space: nearly all of it is turning pictures, about 40 KB for each way a shape can look. There are about 210 KB more in the gaps at the ends of banks. Only the music goes there so far: `store` in `convert.ts` only looks in the last few banks. `SLIVER` in `model.ts` trades how good the turns look for space.
 - A drawing may take two frames at most, and a turn 15. The tests check both.
-- Everything that changes the screen has to be sent before its first line is drawn, or a real console may ignore it. `line_done` is where the screen had got to, and the tests check it. Between `release_sprites()` and `read_keys()` the sound waits, so that nothing takes time from this. A loss has the most to send, with little time to spare.
+- Everything that changes the screen has to be sent before its first line is drawn, or a real console may ignore it. `line_done` is where the screen had got to, and the tests check it. The music and the sounds wait for that: use `next_frame()` in place of `vsync()` before you send something, and `read_keys()` or `play_due()` after it. A loss has the most to send, with little time to spare.
 - `send()` is the hardware's copy, and it needs data that starts at a multiple of 16. Tables in the C files don't, unless by luck: use `set_sprite_data` for those.
 - Sprites, map and colours have to change in the same frame. Use `release_sprites()`, not `vsync()`, when new sprites are waiting.
 - The tests find variables by name, so ones they read can't be `static`.

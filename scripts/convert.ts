@@ -9,6 +9,7 @@ import type { Colour, Picture, Pose } from './model.ts';
 import { BG_PALETTES, CELLS, D, FONT, LEVELS, NEAR, PICTURE_NAMES, SHAPES, SPRITE_PALETTES, THEMES, TURN_STEPS } from './model.ts';
 import * as cheer from './cheer.ts';
 import { MAP_FIRST, MARK_FIRST, SPOTS, WORLD_SIZE, WORLD_SPOTS, mapData } from './map.ts';
+import * as music from './music.ts';
 import * as page from './page.ts';
 import * as title from './title.ts';
 import { titleData } from './titledata.ts';
@@ -397,6 +398,8 @@ const themesAt = store(mapOf((t) => [...[false, true].flatMap((open) => faces.fl
   })))).flat());
 const turnColoursAt = store(mapOf((t) => plans.flatMap((p) => [0, 1, 2].flatMap((i) => faces.flatMap((f) => [false, true].flatMap((open) => word(rgb(model.turnColour(p, i, f, open, t)))))))).flat());
 if (turnColoursAt.bank !== themesAt.bank) throw new Error('the colours have to be in one bank');
+// The music goes in the gaps that other things left at the ends of their banks.
+const tuneData = music.TUNES.map(music.tuneBytes), tunes = tuneData.map((data) => { const room = banks.find((b) => b.bytes.length + data.length < BANK_BYTES); return room ? { bank: room.number, at: room.put(data) } : store(data); });
 const cheers = cheer.cheerData({ store, bytes, rgb, firstSpark: SPARK_TILE }), map = mapData({ store, bytes, rgb }), pages = page.pageData({ store, bytes, rgb, blank: place(0) });
 
 /* ---- Output ---- */
@@ -444,6 +447,7 @@ const farArrays: typeof arrays = [['far_t', 'title_scenes', places(titles.film)]
   ['uint8_t', 'cheer_levels', Array.from({ length: cheer.CHEERS }, (_, n) => fill(n === cheer.END ? cheer.bonuses : cheer.levelsOf(n), IN_WORLD, 255)).flat()], ['uint16_t', 'cheer_places', Array.from({ length: cheer.CHEERS }, (_, n) => fill(cheer.placesOf(n).map(([col, row]) => row * 32 + col), IN_WORLD, 0)).flat()],
   ['still_t', 'stills', [...pages, map].map(stillOf)], ['uint8_t', 'map_corner', map.corner], ['uint8_t', 'world_spots', WORLD_SPOTS.flat()], ['uint16_t', 'map_places', SPOTS.map((s) => s.row * 32 + s.col)],
   ['uint8_t', 'page_spots', page.PAGE_SPOTS.flat(2)], ['uint8_t', 'page_ways', page.PAGE_WAYS.flat(2)], ['uint8_t', 'page_times', page.TIMES.flat()], ['uint8_t', 'page_levels', WORLD_SPOTS.flatMap((_, w) => page.idsOf(w).map((id) => id & 255))],
+  ['far_t', 'tunes', places(tunes)],
   ['uint8_t', 'banner_in', model.BANNER_IN], ['uint8_t', 'banner_up', model.BANNER_UP]];
 
 const defines = { TILE_BLANK: place(0), SPRITE_TILE_COUNT: sprites.length, BLAST_TILE_COUNT: blastTiles.length, MORE_FIRST, MORE_TILE_COUNT: more.length + 1, TILE_BANK: first.number,
@@ -451,6 +455,7 @@ const defines = { TILE_BLANK: place(0), SPRITE_TILE_COUNT: sprites.length, BLAST
   PIC_FLAG: PIC('flag'), PIC_MINE: PIC('mine'), PIC_CROSS: PIC('cross'), PIC_DOT: PIC('dot'), PIC_BOOM: PIC('boom'), PIC_BLAST: PIC('blast'),
   HIDDEN_COL: model.HIDDEN_AT.col, HIDDEN_WIDTH: hidden.length, HIDDEN_FIRST: place(hidden[0]), WORLD_COL: model.WORLD_AT.col, CLEAR_WIDTH: clear.length, SPRITE_WHITE_POLE: whitePole, SPRITE_CURSOR: cursorFirst, BACK_FIRST: place(backFirst), BACK_TILES: model.BACK_TILES, BACK_COUNT: model.BACK_NAMES.length, RIM_FIRST, ICON_FLAG: place(iconFlag.tile), ICON_FLAG_ATTR: iconFlag.attr,
   TURN_STEPS, TURN_COLOURS: model.TURN_PALETTES.length * 4, FIRST_PART, SECOND_TILE, ICON_TILE, ICONS: model.ICONS.length, ARROW_TILE, ARROWS: model.ARROW_PLACES.length, ARROW_INK: model.ARROW_INK, OTHER_TILES: 128 - ICON_TILE, LEVELS: LEVELS.length, WORLDS: model.WORLDS, THEMES: THEMES.length, IN_WORLD, MAP_FIRST, MARK_FIRST, WORLD_SIZE, HEAD_ROW: page.HEAD, NAME_ROW: page.NAME, LIT_ATTR: 8 | page.P.LIT, DARK_ATTR: 8 | page.P.DARK, GOLD_ATTR: page.P.GOLD, CURSOR_PALETTE: page.P.CURSOR,
+  TITLE_TUNE: music.TITLE_TUNE, TUNE_START: music.TUNE_START,
   THEME_BANK: themesAt.bank, THEME_TURNS: plans.length * 3 * 6 * 2, FIRE_STEPS: cheer.FIRE_STEPS, FIRE_FRAMES: cheer.FIRE_FRAMES, FIRE_EVERY: cheer.FIRE_EVERY, FIRE_BYTES: cheer.SPARKS_AT_ONCE * 4, TOTAL_ROW: cheer.TOTAL_ROW, TOTAL_COL: cheer.TOTAL_COL,
   COLOUR_ONE: rgb(model.colourOf('n1')), COLOUR_RED: rgb(model.colourOf('n3')), COLOUR_WHITE: rgb(model.colourOf('white')),
   BACK_RED: rgb(model.RED_BACK), BACK_EMBER: rgb(model.EMBER_BACK), COLOUR_MINE: rgb(model.EMBER_MINE), COLOUR_BLAST: rgb(model.EMBER_BLAST), TEXT_TOP: model.TEXT_TOP,
@@ -526,7 +531,7 @@ writeFileSync(`${outDir}/art1.c`, `/* Generated from scripts/title.ts. Do not ed
 writeFileSync(`${outDir}/banks.bin`, Buffer.concat(banks.map((b) => Buffer.from(fill(b.bytes, BANK_BYTES, 0)))));
 endPart('colours, the map, and the screens after a world');
 // What takes the space. A shape's share of the turning pictures is what it added, since shapes share what they can.
-const KB = (n: number) => (n / 1024).toFixed(n < 10240 ? 1 : 0).padStart(5), sizeOf = (list: Bank[]) => sum(list.map((b) => b.bytes.length)), freeBanks = 128 - 2 - banks.length;
+const KB = (n: number) => (n / 1024).toFixed(n < 10240 ? 1 : 0).padStart(5), musicIn = (list: Bank[]) => sum(tuneData.filter((_, i) => list.some((b) => b.number === tunes[i].bank)).map((d) => d.length)), sizeOf = (list: Bank[]) => sum(list.map((b) => b.bytes.length)) - musicIn(list), freeBanks = 128 - 2 - banks.length;
 const line = (n: number, name: string) => `${KB(n)} KB ${String(Math.round((n * 100) / (128 * BANK_BYTES))).padStart(3)}%  ${name}`;
 console.log(`boombox: ${poses.length} poses, ${turning.length} turning pictures, and ${banks.length} banks of data. The space, out of 2048 KB:`);
 for (const { name, banks: list } of parts.sort((a, b) => sizeOf(b.banks) - sizeOf(a.banks))) {
@@ -535,4 +540,4 @@ for (const { name, banks: list } of parts.sort((a, b) => sizeOf(b.banks) - sizeO
   const shares = different.map((s, d) => ({ n: turnBytes[d], ways: s.poses.length, names: [...new Set(SHAPES.flatMap((o, i) => (shapes[i] === s ? [o.name] : [])))].join(', ') })).sort((a, b) => b.n - a.n);
   for (const { n, ways, names } of shares) console.log(`       ${KB(n)} KB  ${String(ways).padStart(2)}  ${names}`);
 }
-console.log(`  ${line(2 * BANK_BYTES, 'code. The last line says how much of it is free')}\n  ${line(sum(banks.map((b) => BANK_BYTES - b.bytes.length)), 'gaps at the ends of banks')}\n  ${line(freeBanks * BANK_BYTES, `free: ${freeBanks} banks`)}`);
+console.log(`  ${line(musicIn(banks), 'music, in gaps at the ends of banks')}\n  ${line(2 * BANK_BYTES, 'code. The last line says how much of it is free')}\n  ${line(sum(banks.map((b) => BANK_BYTES - b.bytes.length)), 'gaps at the ends of banks that nothing uses')}\n  ${line(freeBanks * BANK_BYTES, `free: ${freeBanks} banks`)}`);

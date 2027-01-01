@@ -108,7 +108,11 @@ static void make_holes(const uint8_t *always, uint8_t left) {
 void choose_level(void) BANKED {
     const level_t *it = levels + level;
     label[0] = label[4] = limit = 0;
-    if (level == FREE) return;
+    if (level == FREE) {
+        play_music(WORLD_TUNE + (theme_number < WORLDS ? theme_number : 0));       /* the first colours are those of the worlds */
+        return;
+    }
+    play_music(WORLD_TUNE + it->world);
     shape = it->shape;
     theme_number = it->theme;
     level_back = it->back;
@@ -147,6 +151,7 @@ static void win(void) {
     state = STATE_WON;
     flags = mines;
     for (i = 0; i < cells; i++) if (mine[i]) mark[i] = FLAGGED;
+    play_music(0);
     play(SOUND_SOLVED);
     if (level == FREE) return;
     first_time = best[level] == NOT_SOLVED;
@@ -155,6 +160,11 @@ static void win(void) {
         best[level] = seconds;
         play(SOUND_BEST);
     }
+}
+
+static void lose(void) {
+    play_music(0);
+    play(SOUND_HIT);
 }
 
 void open_cell(void) BANKED {
@@ -181,7 +191,7 @@ void open_cell(void) BANKED {
     }
     while (waiting_count) uncover_round(waiting[--waiting_count]);
 
-    if (state == STATE_LOST) play(SOUND_HIT);
+    if (state == STATE_LOST) lose();
     else if (!safe_left) win();
     else if (safe_left != before) play(before - safe_left > 4 ? SOUND_OPEN_MANY : SOUND_OPEN);
 }
@@ -200,7 +210,7 @@ void time_up(void) BANKED {
     mark[id] = OPENED;
     blown = id;
     state = STATE_LOST;
-    play(SOUND_HIT);
+    lose();
 }
 
 void toggle_flag(void) BANKED {

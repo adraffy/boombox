@@ -63,11 +63,7 @@ void read_keys(void) {
     pressed |= fresh;
     released |= keys & ~now;
     keys = now;
-    if (sound_hold) {
-        now = sound_hold;
-        sound_hold = 0;
-        if (now == HELD_UP) sound_tick();
-    }
+    play_due();
 }
 
 uint8_t *hidden_screen(void) {
@@ -515,7 +511,7 @@ static void finish_attrs(void) {
 void release_sprites(void) {
     uint8_t now;
     disable_interrupts();
-    sound_hold = HOLDING;
+    sound_hold = 1;
     now = (uint8_t)sys_time;
     ENABLE_OAM_DMA;
     enable_interrupts();
@@ -532,8 +528,7 @@ uint8_t swap_done = 144;
  * the squares on show may be using them, so the screen is dark for a frame. */
 static void swap_tiles(uint8_t were_for) {
     static const palette_color_t dark[32];
-    sound_hold = HOLDING;                   /* nothing may take time from this */
-    vsync();
+    next_frame();
     set_interrupts(VBL_IFLAG);
     LCDC_REG &= ~LCDCF_OBJON;
     SWITCH_ROM(spare_for ? BACK_BANK : TILE_BANK);
@@ -665,7 +660,7 @@ static void next_glow(void) {
     if (++glow_step == GLOWS * 2 - 2) glow_step = 0;
     level = glow_step < GLOWS ? glow_step : GLOWS * 2 - 2 - glow_step;
     make_colours(level);
-    vsync();
+    next_frame();
     send_colours();
     glow = level;
     read_keys();
@@ -689,11 +684,11 @@ static void explode(void) {
     exploding = 1;
     show();
     /* A lost game has no use for the tiles that these replace. */
-    vsync();
+    next_frame();
     SWITCH_ROM(BACK_BANK);
     send(1, (uint8_t *)0x8800, burst_tiles, BURST_TILE_COUNT);
     read_keys();
-    vsync();
+    next_frame();
     send(VBK_TILES, TILE_AT(RAY_FIRST), ray_tiles, RAY_TILE_COUNT);
     SWITCH_ROM(pose_bank);
     read_keys();
