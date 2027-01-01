@@ -1,4 +1,5 @@
-// The page of a world: its six shapes with your times under them, and a star for its bonus level. Shapes that are not open yet are dark.
+// The page of a world: its six shapes with your times under them, and a star for its bonus level, between the two levels it comes between. Shapes
+// that are not open yet are dark, and so is the star: you only see what the bonus level is when you get there.
 // You get there from the map, and between levels. drawPage says what every pixel should be, and pageData turns what stays into data for
 // convert.ts. The game puts in the text, the star, and which shapes are dark.
 import * as model from './model.ts';
@@ -10,17 +11,32 @@ import { D, FONT, H, LEVELS, SHAPES, THEMES, W, WORLDS } from './model.ts';
 /* ---- Where things are ----
  * In squares: where the time of each level goes. Its shape is in the five by five squares above, which start one to the left. */
 export const TIMES: [col: number, row: number][] = [0, 1, 2, 3, 4, 5].map((k) => [1 + (k % 3) * 6, 7 + (k >= 3 ? 6 : 0)]);
-export const STAR_AT: [col: number, row: number] = [18, 7], HEAD = 1, NAME = 16; // and the rows of the text. The one after NAME is for a bonus level
+export const HEAD = 1, NAME = 16; // and the rows of the text. The one after NAME is for a bonus level
 const SHAPE = 20, STAR = 8; // how far the cursor's corners are from the middle
 export const idsOf = (world: number) => { const ids = levelsOf(world); return [...ids, LEVELS.findIndex((l) => l.world === world && !l.number)]; }; // the bonus level is last, and -1 if there is none
+const afterOf = (world: number) => { const bonus = idsOf(world)[6]; return bonus < 0 ? 0 : LEVELS[bonus - 1].number; }; // the level before the bonus level, or 0
+// Where the star is: after the time of that level. null if there is none.
+export const starOf = (world: number): [col: number, row: number] | null => { const after = afterOf(world); return after ? [TIMES[after - 1][0] + 4, TIMES[after - 1][1]] : null; };
 // The places are for the six levels and then the bonus level: where the middle is, and how big the cursor is.
-export const PAGE_SPOTS: [x: number, y: number, r: number][] = [...TIMES.map(([col, row]): [number, number, number] => [col * 8 + 12, row * 8 - 18, SHAPE]), [STAR_AT[0] * 8 + 4, STAR_AT[1] * 8 + 4, STAR]];
-// Where up, down, left and right go from each. The star is to the right of both rows.
-export const PAGE_WAYS = [[0, 3, 0, 1], [1, 4, 0, 2], [2, 5, 1, 6], [0, 3, 3, 4], [1, 4, 3, 5], [2, 5, 4, 6], [2, 5, 2, 6]];
-// It stays put if that level is not open. Up and down go to the last one of the row that is, if there is one.
+export const PAGE_SPOTS: [x: number, y: number, r: number][][] = Array.from({ length: WORLDS }, (_, world) => {
+  const [col, row] = starOf(world) ?? [0, 0];
+  return [...TIMES.map(([c, r]): [number, number, number] => [c * 8 + 12, r * 8 - 18, SHAPE]), [col * 8 + 4, row * 8 + 4, STAR]];
+});
+// Where up, down, left and right go from each. The star is on the way from the level before it to the one after, if that is in the same row.
+// At the end of the first row, you get to it from the second one too.
+export const PAGE_WAYS: number[][][] = Array.from({ length: WORLDS }, (_, world) => {
+  const ways = [0, 1, 2, 3, 4, 5].map((k) => [k < 3 ? k : k - 3, k < 3 ? k + 3 : k, k % 3 ? k - 1 : k, k % 3 < 2 ? k + 1 : k]), after = afterOf(world), from = after - 1;
+  if (!after) return [...ways, [6, 6, 6, 6]];
+  ways[from][3] = 6;
+  if (after % 3) ways[after][2] = 6;
+  if (after === 3) ways[5][3] = 6;
+  return [...ways, [from < 3 ? 6 : from - 3, from < 3 ? from + 3 : 6, from, after % 3 ? after : 6]];
+});
+// It stays put if that level is not open, but it goes past a star that is not. Up and down go to the last one of the row that is, if there is one.
 export function nextPlace(world: number, place: number, direction: number, best: (number | null)[]): number {
   const ids = idsOf(world), open = (k: number) => ids[k] >= 0 && model.isOpen(ids[k], best);
-  let to = PAGE_WAYS[place][direction];
+  let to = PAGE_WAYS[world][place][direction];
+  if (to === 6 && !open(6)) to = PAGE_WAYS[world][6][direction];
   if (direction < 2 && to < 6) while (!open(to) && to % 3) to--;
   return open(to) ? to : place;
 }
@@ -33,10 +49,10 @@ const inShape = (tx: number, ty: number) => TIMES.some(([col, row]) => tx >= col
 const stills: string[][][] = [];
 export function stillPage(world: number): string[][] {
   return (stills[world] ??= (() => {
-    const bg = Array.from({ length: H }, () => Array<string>(W).fill(D)), { tiles, at } = model.BACKDROPS.stars;
-    levelsOf(world).forEach((id, k) => small(bg, id, PAGE_SPOTS[k][0], PAGE_SPOTS[k][1], 4));
+    const bg = Array.from({ length: H }, () => Array<string>(W).fill(D)), { tiles, at } = model.BACKDROPS.stars, star = starOf(world);
+    levelsOf(world).forEach((id, k) => small(bg, id, PAGE_SPOTS[world][k][0], PAGE_SPOTS[world][k][1], 4));
     for (const row of bg) row.forEach((c, x) => { if (c !== D) row[x] = c[1]; }); // all in the world's own colours
-    for (let ty = 0; ty < H / 8; ty++) for (let tx = 0; tx < W / 8; tx++) { const t = at(tx, ty); if (t && !inShape(tx, ty) && !inText(tx, ty) && !(tx === STAR_AT[0] && ty === STAR_AT[1])) tiles[t - 1].split(' ').forEach((r, v) => [...r].forEach((c, u) => { if (c !== '.') bg[ty * 8 + v][tx * 8 + u] = DIM['o+#'.indexOf(c)]; })); }
+    for (let ty = 0; ty < H / 8; ty++) for (let tx = 0; tx < W / 8; tx++) { const t = at(tx, ty); if (t && !inShape(tx, ty) && !inText(tx, ty) && !(tx === star?.[0] && ty === star[1])) tiles[t - 1].split(' ').forEach((r, v) => [...r].forEach((c, u) => { if (c !== '.') bg[ty * 8 + v][tx * 8 + u] = DIM['o+#'.indexOf(c)]; })); }
     return bg;
   })());
 }
@@ -51,7 +67,7 @@ function inkOf(name: string, world: number): Colour {
 export interface PageNow { world: number; place: number; at: [x: number, y: number, r: number]; wide: boolean; best: (number | null)[]; closed?: number; gold?: number } // closed: a level that was just solved, while what it opens is still dark. gold: one whose time is gold
 const three = (n: number) => String(n).padStart(3, '0');
 export function drawPage({ world, place, at: [x, y, r], wide, best, closed, gold }: PageNow): Colour[] {
-  const px = stillPage(world).map((row) => [...row]), ids = idsOf(world), now = LEVELS[ids[place]], bonus = ids[6], b = best[ids[place]];
+  const px = stillPage(world).map((row) => [...row]), ids = idsOf(world), now = LEVELS[ids[place]], bonus = ids[6], star = starOf(world), b = best[ids[place]];
   const before = best.map((t, i) => (i === closed ? null : t)), open = (id: number) => id === closed || model.isOpen(id, before);
   const write = (s: string, col: number, row: number, ink: string) => [...s].forEach((ch, k) => FONT[ch]?.split(' ').forEach((a, v) => [...a].forEach((c, u) => { if (c === '#') px[row * 8 + v][(col + k) * 8 + u + model.letterX(ch)] = ink; })));
   ids.slice(0, 6).forEach((id, k) => {
@@ -59,7 +75,7 @@ export function drawPage({ world, place, at: [x, y, r], wide, best, closed, gold
     if (!open(id)) for (let v = (row - 5) * 8; v < row * 8; v++) for (let u = (col - 1) * 8; u < (col + 4) * 8; u++) if (px[v][u] !== D) px[v][u] = px[v][u].toUpperCase();
     if (open(id)) write(best[id] === null ? '---' : three(best[id]!), col, row, id === gold ? 'star' : 'n1');
   });
-  if (bonus >= 0) { const [ink, art] = MARKS[3 + (best[bonus] !== null ? 2 : +open(bonus))]; art.split(' ').forEach((a, v) => [...a].forEach((c, u) => { if (c === '#') px[STAR_AT[1] * 8 + v][STAR_AT[0] * 8 + u] = ink; })); }
+  if (star) { const [ink, art] = MARKS[3 + (best[bonus] !== null ? 2 : +open(bonus))]; art.split(' ').forEach((a, v) => [...a].forEach((c, u) => { if (c === '#') px[star[1] * 8 + v][star[0] * 8 + u] = ink; })); }
   const name = THEMES[themeOf(world)].name;
   write(`WORLD ${world + 1}`, 1, HEAD, 'n1'); write(name, 19 - name.length, HEAD, 'star');
   write(`${now.number ? model.labelOf(now) : 'BONUS'} ${SHAPES[now.shape].name}`, 1, NAME, 'n1'); write('PLAY>', 14, NAME, 'star');

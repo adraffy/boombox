@@ -60,7 +60,7 @@ function playFromMap(gb: GameBoy, where: string, key: Key = 'A') {
     press(gb, key);
     checkMap(gb, `${where}, after the map`, PAGE_ON);
   }
-  check(gb.get('level') === level && gb.get('page_place') === place && [gb.get('map_x'), gb.get('map_y'), gb.get('map_r')].join() === PAGE_SPOTS[place].join(), `${where}: the cursor is not on the level`);
+  check(gb.get('level') === level && gb.get('page_place') === place && [gb.get('map_x'), gb.get('map_y'), gb.get('map_r')].join() === PAGE_SPOTS[gb.get('map_world')][place].join(), `${where}: the cursor is not on the level`);
   press(gb, key);
   check(!gb.get('map_on') && gb.get('level') === level && gb.get('state') === READY, `${where}: the level did not start`);
 }
@@ -398,7 +398,7 @@ for (let world = 0; world < WORLDS; world++) test(`map: on the page of world ${w
     const isOpen = (k: number) => ids[k] >= 0 && model.isOpen(ids[k], best);
     ids.forEach((id, k) => DIRS.forEach((dir, d) => {
       if (!isOpen(k)) return;
-      gb.set('level', id); gb.set('page_place', k); ['map_x', 'map_y', 'map_r'].forEach((name, i) => gb.set(name, PAGE_SPOTS[k][i]));
+      gb.set('level', id); gb.set('page_place', k); ['map_x', 'map_y', 'map_r'].forEach((name, i) => gb.set(name, PAGE_SPOTS[world][k][i]));
       gb.frame(2);
       gb.hold(dir);
       let frames = 0;
@@ -412,7 +412,7 @@ for (let world = 0; world < WORLDS; world++) test(`map: on the page of world ${w
     }));
     gb.set('level', ids[0]); gb.set('page_place', 1); press(gb, 'left');
     if (gb.get('page_place')) { gb.set('page_place', 0); gb.set('level', ids[0]); settle(gb); }
-    gb.set('map_x', PAGE_SPOTS[0][0]); gb.frame(40);
+    gb.set('map_x', PAGE_SPOTS[world][0][0]); gb.frame(40);
     press(gb, 'A');
     check(!gb.get('map_on') && gb.get('state') === READY && gb.get('level') === ids[0], `round ${round}: A did not start the level`);
     checkScreen(gb, `round ${round}, after the page`);
@@ -440,8 +440,8 @@ function watchPage(gb: GameBoy, where: string, act?: (frame: number) => void) {
   }
   return { steps, frames };
 }
-for (const world of [0, 1, 3]) test(`between levels: the page of world ${world + 1} shows what opened, and goes on by itself, and every frame is right`, async () => {
-  const gb = await boot(CUBE, 30, true), ids = idsOf(world), bonus = ids[6], path = [ids[0], ids[1], ids[2], bonus, ids[3], ids[4], ids[5]];
+for (const world of [0, 1, 2, 3]) test(`between levels: the page of world ${world + 1} shows what opened, and goes on by itself, and every frame is right`, async () => {
+  const gb = await boot(CUBE, 30, true), ids = idsOf(world), bonus = ids[6], path = [...ids].sort((a, b) => a - b); // the bonus level comes at another place in each
   menuTo(gb, ROW.MINES); press(gb, 'left'); press(gb, 'A');
   goToLevel(gb, ids[0]);
   for (const again of [false, true]) for (const [k, level] of path.slice(0, -1).entries()) {
@@ -486,9 +486,9 @@ test('between levels: A starts at once, the D-pad stops it, and B goes to the ma
   nearlyWon(gb, 1); gb.frame(62); settle(gb);
   check(gb.get('state') === LOST, 'the time did not run out');
   const { steps } = watchPage(gb, 'a lost bonus level');
-  check(steps.join() === '6,3', `a lost bonus level: the page went ${steps.join()}`);
+  check(steps.join() === `6,${ids.indexOf(ids[6] + 1)}`, `a lost bonus level: the page went ${steps.join()}`);
   settle(gb);
-  check(gb.get('level') === ids[3] && gb.get('state') === READY, 'a lost bonus level does not go on');
+  check(gb.get('level') === ids[6] + 1 && gb.get('state') === READY, 'a lost bonus level does not go on');
 });
 
 test('map: SELECT goes there after a win or a loss, SELECT and START at any time, and B goes on to the title', async () => {
@@ -1019,7 +1019,7 @@ for (let world = 0; world < WORLDS; world++) test(`world ${world + 1}: solving i
 test('a world is done once every level is solved, in any order, and doing the last one again shows it again', async () => {
   const gb = await boot(CUBE, 30, true), first = LEVELS.findIndex((l) => l.world === 1);
   menuTo(gb, ROW.MINES); press(gb, 'left'); press(gb, 'A');
-  const bonus = LEVELS.findIndex((l) => l.world === 1 && !l.number), last = LEVELS.findLastIndex((l) => l.world === 1);
+  const bonus = LEVELS.findIndex((l) => l.world === 1 && !l.number), last = LEVELS.findLastIndex((l) => l.world === 1), middle = idsOf(1)[3];
   const next = (level: number, where: string, isClear: boolean) => {
     goToLevel(gb, level); win(gb, where, 50); startNow(gb);
     for (let k = 0; k < 40 && !gb.get('cheer'); k++) gb.frame();
@@ -1032,8 +1032,8 @@ test('a world is done once every level is solved, in any order, and doing the la
     checkScreen(gb, `after ${where}`);
   };
   next(last, 'the last level first', false);
-  for (let level = first; level < last; level++) if (level !== first + 2 && level !== bonus) next(level, `level ${level}`, false);
-  next(first + 2, 'one in the middle, which is all but the bonus level', true);
+  for (let level = first; level < last; level++) if (level !== middle && level !== bonus) next(level, `level ${level}`, false);
+  next(middle, 'one in the middle, which is all but the bonus level', true);
   next(first, 'the first level again', false);
   next(last, 'the last level again', true);
 });

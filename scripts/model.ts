@@ -279,19 +279,19 @@ export const MINI = SHAPES.length - 1;
 /* ---- Levels ----
  * Each world has its own colours and background, and a clock that counts up. Half way through comes a bonus level, with colours that are
  * not used anywhere else, and a clock that counts down from time. You get one go at that. convert.ts stops if a background needs too many tiles round a shape. */
-interface World { theme: string; back: string; shapes: string[]; bonus?: { theme: string; back: string; shape: string; time: number } }
+interface World { theme: string; back: string; shapes: string[]; bonus?: { after: number; theme: string; back: string; shape: string; time: number } } // after: the level it follows, a different one in each world
 const WORLD_LIST: World[] = [
-  { theme: 'SKY', back: 'dots', shapes: ['MINI', 'THREE', 'RING', 'JACK', 'CUBE', 'CROSS'], bonus: { theme: 'GREEN', back: 'dots', shape: 'HOLES', time: 180 } },
-  { theme: 'ICE', back: 'checks', shapes: ['CORNER', 'CAVE', 'TWIST', 'TEMPLE', 'CASTLE', 'IGLOO'], bonus: { theme: 'AMBER', back: 'dots', shape: 'JACK', time: 90 } },
-  { theme: 'SPOOKY', back: 'stripes', shapes: ['DIAMOND', 'FANGS', 'WEB', 'CHECKS', 'HOLES', 'WINDOW'], bonus: { theme: 'ARCADE', back: 'dots', shape: 'CROSS', time: 150 } },
-  { theme: 'MIAMI', back: 'arrows', shapes: ['STAIRS', 'POOL', 'DECK', 'STAIRS+', 'PEAK', 'PEAK+'], bonus: { theme: 'CGA', back: 'checks', shape: 'CUBE', time: 180 } },
+  { theme: 'SKY', back: 'dots', shapes: ['MINI', 'THREE', 'RING', 'JACK', 'CUBE', 'CROSS'], bonus: { after: 4, theme: 'GREEN', back: 'dots', shape: 'HOLES', time: 180 } },
+  { theme: 'ICE', back: 'checks', shapes: ['CORNER', 'CAVE', 'TWIST', 'TEMPLE', 'CASTLE', 'IGLOO'], bonus: { after: 2, theme: 'AMBER', back: 'dots', shape: 'JACK', time: 90 } },
+  { theme: 'SPOOKY', back: 'stripes', shapes: ['DIAMOND', 'FANGS', 'WEB', 'CHECKS', 'HOLES', 'WINDOW'], bonus: { after: 5, theme: 'ARCADE', back: 'dots', shape: 'CROSS', time: 150 } },
+  { theme: 'MIAMI', back: 'arrows', shapes: ['STAIRS', 'POOL', 'DECK', 'STAIRS+', 'PEAK', 'PEAK+'], bonus: { after: 3, theme: 'CGA', back: 'checks', shape: 'CUBE', time: 180 } },
   { theme: 'SPACE', back: 'stars', shapes: ['CROSS+', 'TWIST+', 'CORNER+', 'JACK+', 'STRIPES', 'GATES'] },
 ];
 export const WORLDS = WORLD_LIST.length;
 const placeIn = (list: { name: string }[], name: string) => { const i = list.findIndex((s) => s.name === name); if (i < 0) throw new Error(`there is no ${name}`); return i; };
 export const LEVELS = WORLD_LIST.flatMap(({ theme, back, shapes, bonus }, world): Level[] => {
   const list = shapes.map((name, i): Level => ({ shape: placeIn(SHAPES, name), theme: placeIn(THEMES, theme), back, world, number: i + 1, time: 0 }));
-  if (bonus) list.splice(shapes.length >> 1, 0, { shape: placeIn(SHAPES, bonus.shape), theme: placeIn(THEMES, bonus.theme), back: bonus.back, world, number: 0, time: bonus.time });
+  if (bonus) list.splice(bonus.after, 0, { shape: placeIn(SHAPES, bonus.shape), theme: placeIn(THEMES, bonus.theme), back: bonus.back, world, number: 0, time: bonus.time });
   return list;
 });
 // Each world opens one level at a time, and all of them can be started. A bonus level holds nothing up, since you may lose it: the level

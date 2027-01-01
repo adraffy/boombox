@@ -27,7 +27,7 @@ That erases what is on the cartridge. Add `--try` to play it without writing any
 
 The first cell is always safe. Numbers count mines round the corner too, and `+2 HIDDEN` means two of the cells touching the cursor's are out of sight. Cells that look like dents are holes, and don't count.
 
-There are 30 levels in five worlds, from a tiny cube to shapes full of holes. Any world can be started from the map, and solving a level opens the next one. The game remembers what you solved and your best times until you turn it off. Halfway through each world but the last is a bonus level, where the clock counts down and you get one try.
+There are 30 levels in five worlds, from a tiny cube to shapes full of holes. Any world can be started from the map, and solving a level opens the next one. The game remembers what you solved and your best times until you turn it off. Somewhere in each world but the last is a bonus level, where the clock counts down and you get one try. It's only a star on the map until you get there.
 
 To try any level, shape, background or colours, hold Select and press Start on the title. That opens a debug menu.
 

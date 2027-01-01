@@ -34,6 +34,15 @@ static uint8_t level_at(uint8_t place) {
     return page_levels[(uint8_t)(map_world * PLACES) + place];
 }
 
+/* Where the cursor goes for a place on this page: the middle, and how far its corners are from there. */
+static const uint8_t *spot_of(uint8_t place) {
+    return page_spots + (uint8_t)((uint8_t)(map_world * PLACES) + place) * 3;
+}
+
+static uint8_t way_from(uint8_t place, uint8_t direction) {
+    return page_ways[(uint8_t)((uint8_t)((uint8_t)(map_world * PLACES) + place) << 2) + direction];
+}
+
 /* ---- What both have ---- */
 
 /* Gets the pictures ready on the hidden screen. If the map or a page is on show, its tiles are replaced, so the screen is dark for that.
@@ -199,7 +208,9 @@ static void write_times(void) {
         set_tiles(at[0], at[1], 3, 1, screen, BOTTOM_LINE);
     }
     n = level_at(IN_WORLD);
-    if (n != NONE) set_vram_byte(screen + STAR_ROW * 32 + STAR_COL, MAP_FIRST + 1 + (best[n] != NOT_SOLVED ? 2 : is_open(n)));
+    if (n == NONE) return;
+    at = spot_of(IN_WORLD);
+    set_vram_byte(screen + ((uint16_t)(at[1] >> 3) << 5) + (at[0] >> 3), MAP_FIRST + 1 + (best[n] != NOT_SOLVED ? 2 : is_open(n)));
 }
 
 static void write_name(void) {
@@ -238,9 +249,11 @@ static uint8_t place_of(uint8_t n) {
     return i;
 }
 
-/* It stays put if that level is not open. Up and down go to the last one of the row that is, if there is one. */
+/* It stays put if that level is not open, but it goes past a star that is not. Up and down go to the last one of the row that is, if there
+ * is one. */
 static uint8_t next_place(uint8_t direction) {
-    uint8_t to = page_ways[(uint8_t)(page_place << 2) + direction], n;
+    uint8_t to = way_from(page_place, direction), n = level_at(IN_WORLD);
+    if (to == IN_WORLD && (n == NONE || !is_open(n))) to = way_from(IN_WORLD, direction);
     if (direction < 2 && to < IN_WORLD) while (!is_open(level_at(to)) && to % 3) to--;
     n = level_at(to);
     return n != NONE && is_open(n) ? to : page_place;
@@ -275,13 +288,13 @@ static uint8_t pick_level(uint8_t from) {
     write_name();
     level = n;
     page_place = place_of(from);
-    spot = page_spots + (uint8_t)(page_place + (page_place << 1));
+    spot = spot_of(page_place);
     map_x = spot[0];
     map_y = spot[1];
     map_r = spot[2];
     show_screen(map_world, CURSOR_PALETTE);
     for (;;) {
-        spot = page_spots + (uint8_t)(page_place + (page_place << 1));
+        spot = spot_of(page_place);
         moving = slide(spot, spot[2], 5);
         busy = waiting || staying || moving;
         if (waiting) {
@@ -304,7 +317,7 @@ static uint8_t pick_level(uint8_t from) {
                 level = level_at(i);
                 write_name();
                 play(SOUND_MOVE);
-            } else if ((pressed & DIRECTIONS) && page_ways[(uint8_t)(i << 2) + direction] != i) {
+            } else if ((pressed & DIRECTIONS) && way_from(i, direction) != i) {
                 play(SOUND_NO);             /* that one is not open yet */
             }
         }
