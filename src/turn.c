@@ -68,6 +68,7 @@ static void make_turn_colours(uint8_t plan) {
         named[2 + i + i] = from[face];
         named[3 + i + i] = from[face + 1];
     }
+    if (state == STATE_WON) named[3] = theme.ray;
     named[0] = theme.back;
     named[1] = theme.text;
     tint(named, 8, glow);

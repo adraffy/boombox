@@ -95,6 +95,7 @@ function checkScreen(gb: GameBoy, where: string) {
   }
   comparePixels(gb, model.flatten(model.draw(read(gb))), gb.pixels(), where);
   check(gb.get('line_done') >= model.H, `${where}: the screen had got to line ${gb.get('line_done')} before everything was sent`);
+  check(gb.get('swap_done') >= model.H, `${where}: the screen had got to line ${gb.get('swap_done')} before the tiles of the rays were swapped`);
 }
 function comparePixels(gb: GameBoy, want: Colour[], got: Buffer, where: string) {
   let wrong = 0, first = '';
@@ -624,6 +625,7 @@ for (const { shape, level, name } of DIFFERENT) test(`${name}: walking anywhere 
 for (const { level, name } of DIFFERENT) test(`${name}: turning four times gets back, opposite turns cancel, and the cursor stays on its cell`, async () => {
   const gb = await boot(level);
   press(gb, 'A');
+  while (gb.get('state') === WON) { goToLevel(gb, (level + 1) % LEVELS.length); goToLevel(gb, level); press(gb, 'A'); } // a small shape can open up all at once, and a win puts up flags
   for (const dir of DIRS) {
     const start = read(gb);
     for (let i = 0; i < 4; i++) {
@@ -652,6 +654,8 @@ function setBoard(gb: GameBoy, seed: number, i: number, pick: (n: number) => num
   if (i % 6 === 0) mark.forEach((m, c) => { if (m !== HOLE) mark[c] = OPENED; });
   if (i % 6 === 1) for (let k = 0; k < 6; k++) { const c = pick(mark.length); if (mark[c] !== HOLE && mark.filter((m) => m === FLAGGED).length < mines) mark[c] = FLAGGED; }
   if (i % 12 === 0) count.forEach((_, c) => { count[c] = 1 + pick(9); mine[c] = false; });
+  // A win never turns into a loss, or the other way round: there is always a new game between them, which puts the tiles back.
+  if (gb.get('state') >= WON && state >= WON && gb.get('state') !== state) { gb.set('state', PLAY); press(gb, 'select'); press(gb, 'select'); }
   putBoard(gb, { mine, mark, count, state, blown, nearOnly: i % 5 === 4 });
 }
 function putBoard(gb: GameBoy, { mine, mark, count, state, blown, nearOnly }: Pick<Board, 'mine' | 'mark' | 'count' | 'state' | 'blown' | 'nearOnly'>) {
@@ -688,6 +692,26 @@ for (const form of [...FORMS, ...COLOURFUL.slice(DIFFERENT.length)]) for (let pa
   check(seen.size === shapeOf(shape).poses.length, `only saw poses ${[...seen]}`);
   check(slowest <= 2, `drawing took ${slowest} frames`);
   return `up to ${most} sprites, ${slowest} frames to draw`;
+});
+
+for (const { shape, level, name, missing } of DIFFERENT) test(`${name}: after a win there are rays round every pose, and the next game has its own tiles back`, async () => {
+  const gb = await boot(level), { poses } = shapeOf(shape), seen = new Set<number>(), ways: [Key, number][] = [['left', 0], ['right', 1], ['up', 2], ['down', 3]];
+  const board = model.play(shape + 77, 0, shape);
+  putBoard(gb, { ...board, mark: board.mark.map((m, c) => (m === HOLE ? m : board.mine[c] ? FLAGGED : OPENED)), state: WON, blown: 255, nearOnly: false });
+  for (;;) {
+    press(gb, 'left'); press(gb, 'right'); // to draw it
+    for (const way of ['left', 'right', 'up', 'down'] as const) { press(gb, way); checkScreen(gb, `pose ${gb.get('pose_number')}`); seen.add(gb.get('pose_number')); }
+    const paths: { p: number; path: Key[] }[] = [{ p: gb.get('pose_number'), path: [] }], been = new Set([paths[0].p]);
+    for (const q of paths) for (const [dir, t] of ways) { const n = poses[q.p].next[t]; if (!been.has(n)) { been.add(n); paths.push({ p: n, path: [...q.path, dir] }); } }
+    const next = paths.find((q) => !seen.has(q.p));
+    if (!next) break;
+    for (const dir of next.path) { press(gb, dir); seen.add(gb.get('pose_number')); checkScreen(gb, `pose ${gb.get('pose_number')}`); }
+  }
+  check(seen.size === poses.length, `only saw poses ${[...seen]}`);
+  // Every digit in the next game, since some of their tiles were replaced.
+  goToLevel(gb, level); press(gb, 'A');
+  for (let i = 0; i < 3; i++) { putBoard(gb, { ...board, mine: board.mine.map(() => false), mark: board.mark.map((m) => (m === HOLE ? m : OPENED)), count: board.count.map((_, c) => 1 + ((c + i * 3) % 9)), state: PLAY, blown: 255, nearOnly: i === 2 }); turnBy(gb, DIRS[i]); checkScreen(gb, `digits ${i}`); }
+  return `${poses.length} poses, ${missing} holes`;
 });
 
 // Every turn from every pose, frame by frame. Holding B gives the first four. Rolls only come from walking off an edge.

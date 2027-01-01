@@ -93,12 +93,12 @@ static uint8_t bottom_tiles[20], bottom_attrs[20];
 
 /* ---- The background ----
  * Each level has one: a few tiles, and a map that says where they go. The shape's squares are put over it.
- * After a loss there are rays instead. They have many more tiles, which go over some that only a game still going needs. So do those
- * of SOLVED! after a win. */
+ * After a loss or a win there are rays instead. They have many more tiles, which go over some that only a game still going needs. So do
+ * those of SOLVED!. */
 static uint8_t back;                      /* its number in backdrops */
 static backdrop_t backdrop;               /* and what is there */
 static uint8_t back_shown = NONE;         /* the level's one whose tiles are in video memory */
-static uint8_t spare_for;                 /* STATE_LOST or STATE_WON if the tiles that one of those needs are there too, or 0 */
+static uint8_t spare_for;                 /* STATE_LOST or STATE_WON if the tiles that one of those needs are there, or 0 */
 static uint8_t top_on[2];                 /* what rows 0 and 1 of each screen have: the background, plus one of these, or NONE */
 enum { TOP_READY = 64, TOP_WON = 128, TOP_BANNER = 192 };
 static uint8_t back_gap, back_gap_colour; /* its tile where the second digit of the mines left goes, and the colours */
@@ -245,7 +245,7 @@ void tint(palette_color_t *c, uint8_t n, uint8_t level) {
 /* The colours are changed before they are shared out, since there are far fewer of them then. */
 static void make_colours(uint8_t level) {
     uint8_t side, face;
-    palette_color_t named[8], *covered = named + 2, *open = named + 5, back, one = theme.text, red = theme.red;
+    palette_color_t named[8], *covered = named + 2, *open = named + 5, behind_all, one = theme.text, red = theme.red;
     palette_color_t *c = colours;
     for (side = 0; side < 3; side++) {
         face = facing[side] * 3 + side;
@@ -259,18 +259,19 @@ static void make_colours(uint8_t level) {
         one = ember_of(one, 0);
         red = heated(red, COLOUR_MINE);
     }
-    back = named[0];
+    if (back == BACK_RAYS && state == STATE_WON) open[0] = theme.ray;
+    behind_all = named[0];
     for (side = 0; side < 3; side++) {
-        *c++ = back; *c++ = covered[side]; *c++ = open[side]; *c++ = one;
+        *c++ = behind_all; *c++ = covered[side]; *c++ = open[side]; *c++ = one;
     }
     for (side = 1; side < 3; side++) {
-        *c++ = back; *c++ = covered[0]; *c++ = covered[side]; *c++ = open[side];
-        *c++ = back; *c++ = open[0];    *c++ = covered[side]; *c++ = open[side];
+        *c++ = behind_all; *c++ = covered[0]; *c++ = covered[side]; *c++ = open[side];
+        *c++ = behind_all; *c++ = open[0];    *c++ = covered[side]; *c++ = open[side];
     }
     if (state == STATE_WON) {               /* nothing is red, so this is for SOLVED! */
-        *c++ = back; *c++ = theme.shade; *c++ = theme.star; *c = COLOUR_WHITE;
+        *c++ = behind_all; *c++ = theme.shade; *c++ = theme.star; *c = COLOUR_WHITE;
     } else {
-        *c++ = back; *c++ = covered[1]; *c++ = open[1]; *c = red;
+        *c++ = behind_all; *c++ = covered[1]; *c++ = open[1]; *c = red;
     }
     colours[3] = named[1];
 }
@@ -457,14 +458,16 @@ static uint8_t rim_waiting;       /* how many */
 static void clear_map(void) {
     const rim_t *rim;
     const rim_square_t *r;
-    uint8_t n;
+    uint8_t n, tile;
     uint8_t *to;
     fill_back(MAP_ATTRS);
     SWITCH_ROM(pose_bank);
     rim = pose->rims + back;
     for (r = rim->squares, n = rim->count; n; n--, r++) {
         to = r->to;
-        *to = r->tile;
+        tile = r->tile;
+        if (back == BACK_RAYS && state == STATE_WON && tile >= RIM_MORE_FIRST) tile += (uint8_t)(WIN_RIM_FIRST - RIM_MORE_FIRST);      /* SOLVED! is there */
+        *to = tile;
         to[TO_ATTRS] = r->colours;
     }
     rim_waiting = rim->tile_count;
@@ -520,18 +523,31 @@ void release_sprites(void) {
 }
 
 #define TILE_AT(n) (uint8_t *)(0x8000 + (n) * 16)
+#define LOW_TILE_AT(n) (uint8_t *)(0x9000 + (n) * 16)       /* for those below 128 */
 
-/* Puts the tiles of the rays or of SOLVED! in, or the ones that were there before. That is too much to do along with everything else, and
+/* The playtest reads this: the line that the screen had got to after swap_tiles. */
+uint8_t swap_done = 144;
+
+/* Puts the tiles of the rays and of SOLVED! in, or the ones that were there before. That is too much to do along with everything else, and
  * the squares on show may be using them, so the screen is dark for a frame. */
-static void swap_tiles(void) {
+static void swap_tiles(uint8_t were_for) {
     static const palette_color_t dark[32];
+    sound_hold = HOLDING;                   /* nothing may take time from this */
     vsync();
     set_interrupts(VBL_IFLAG);
     LCDC_REG &= ~LCDCF_OBJON;
     SWITCH_ROM(spare_for ? BACK_BANK : TILE_BANK);
-    if (spare_for == STATE_LOST) send(VBK_TILES, TILE_AT(RAY_FIRST), ray_tiles, RAY_TILE_COUNT);
-    else if (spare_for) send(VBK_TILES, TILE_AT(RAY_FIRST), win_tiles, WIN_TILE_COUNT);
-    else send(VBK_TILES, TILE_AT(RAY_FIRST), bg_tiles + RAY_FIRST * 16, RAYS_IN_ALL);
+    if (spare_for) {
+        send(VBK_TILES, TILE_AT(RAY_FIRST), ray_tiles, RAY_TILE_COUNT);
+        if (spare_for == STATE_WON) {
+            send(VBK_TILES, TILE_AT(WIN_TITLE), solved_tiles, SOLVED_TILE_COUNT);
+            send(VBK_TILES, LOW_TILE_AT(LOW_FIRST), low_tiles, LOW_TILE_COUNT);
+        }
+    } else {
+        send(VBK_TILES, TILE_AT(RAY_FIRST), bg_tiles + RAY_FIRST * 16, TILES_BACK);
+        if (were_for == STATE_WON) send(VBK_TILES, LOW_TILE_AT(LOW_FIRST), bg_tiles + LOW_FIRST * 16, LOW_COUNT);
+    }
+    swap_done = LY_REG;
     set_bkg_palette(0, 8, dark);
     SWITCH_ROM(pose_bank);
     read_keys();
@@ -554,7 +570,7 @@ uint8_t line_done;
 
 /* Draws everything on the hidden map, then swaps maps, sprites and colours together. */
 static void show(void) {
-    uint8_t began = (uint8_t)sys_time, wanted = state == STATE_LOST && !exploding ? BACK_RAYS : level_back, new_tiles, no_hurry, look, spare, rim_more = 0, *rim_to = 0;
+    uint8_t began = (uint8_t)sys_time, wanted = (state == STATE_LOST && !exploding) || (state == STATE_WON && !banner) ? BACK_RAYS : level_back, new_tiles, no_hurry, look, spare, n, rim_more = 0, *rim_to = 0;
     DISABLE_OAM_DMA;              /* keep the old sprites on show until the new picture is ready */
     if (back != wanted) {
         set_back(wanted);
@@ -587,10 +603,11 @@ static void show(void) {
         SWITCH_ROM(pose_bank);
         back_shown = back;
     }
-    spare = back == BACK_RAYS ? STATE_LOST : state <= STATE_PLAY ? 0 : state == STATE_WON && !banner ? STATE_WON : spare_for;
+    spare = back == BACK_RAYS ? state : state <= STATE_PLAY ? 0 : spare_for;
     if (spare != spare_for) {
+        n = spare_for;
         spare_for = spare;
-        swap_tiles();
+        swap_tiles(n);
     }
     no_hurry = new_tiles || (state != STATE_PLAY && look != look_shown);    /* these have the most to send */
     if (no_hurry) {
@@ -604,7 +621,7 @@ static void show(void) {
     if (rim_waiting > RIM_ROOM) {           /* the rest go after the rays, or in the last of the background's own */
         rim_more = rim_waiting - RIM_ROOM;
         rim_waiting = RIM_ROOM;
-        rim_to = back == BACK_RAYS ? TILE_AT(RIM_MORE_FIRST) : TILE_AT(BACK_FIRST + BACK_TILES - rim_more);
+        rim_to = back == BACK_RAYS ? state == STATE_WON ? LOW_TILE_AT(WIN_RIM_FIRST) : TILE_AT(RIM_MORE_FIRST) : TILE_AT(BACK_FIRST + BACK_TILES - rim_more);
     }
     if (no_hurry) while (COPYING) ;
     release_sprites();
@@ -700,7 +717,7 @@ static void explode(void) {
 
 /* ---- When you win ---- */
 
-/* The shape gets its colours back, a banner goes over it and up to the top, and then the stars show. */
+/* The shape gets its colours back, a banner goes over it and up to the top, and then the stars show, with gold rays behind the shape. */
 static void celebrate(void) {
     banner = BANNER_ON;
     show();

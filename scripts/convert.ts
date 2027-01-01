@@ -140,8 +140,13 @@ const poseSquares = poses.map(squaresOf);
 // A lost game never lights up a cell or hides a number, so it has no use for some tiles. Those get numbers next to each other, just
 // after the background's, and the rays go over them. They are put back when the next game starts.
 const LIT = BASES.indexOf('lit'), DOT = BASES.length + PIC('dot') - 1, needed = new Set(poseSquares.flat().flatMap((q) => q.table.flatMap((t, i) => (((i / BASES.length) | 0) !== LIT && i % BASES.length !== LIT && ((i / BASES.length) | 0) !== DOT ? [t.tile] : []))));
-const shapeOrder = Array.from({ length: tiles.length - textTiles }, (_, i) => textTiles + i), wanted = shapeOrder.filter((t) => needed.has(t)), spare = shapeOrder.filter((t) => !needed.has(t));
-const spareNow = new Set(spare.map((_, i) => textTiles + Math.min(128, wanted.length) + i));
+// A won one has only covered cells and holes, so it needs even fewer. Those come first, which leaves the last LOW_ROOM of the first 128 free
+// for what a win has no room for with the rays.
+const isWonLook = (n: number) => [(n / BASES.length) | 0, n % BASES.length].every((l) => BASES[l] === 'covered' || BASES[l] === 'hole'), LOW_ROOM = 24;
+const forWin = new Set(poseSquares.flat().flatMap((q) => q.table.flatMap((t, i) => (isWonLook(i) ? [t.tile] : []))));
+const shapeOrder = Array.from({ length: tiles.length - textTiles }, (_, i) => textTiles + i), wanted = [true, false].flatMap((isFirst) => shapeOrder.filter((t) => needed.has(t) && forWin.has(t) === isFirst)), spare = shapeOrder.filter((t) => !needed.has(t));
+const spareNow = new Set(spare.map((_, i) => textTiles + Math.min(128, wanted.length) + i)), lowNow = new Set(Array.from({ length: LOW_ROOM }, (_, i) => textTiles + 128 - LOW_ROOM + i));
+if (forWin.size > 128 - LOW_ROOM) throw new Error('a won shape needs too many tiles');
 const newOrder = [...wanted.slice(0, 128), ...spare, ...wanted.slice(128)], newPlace = new Map(newOrder.map((t, i) => [t, textTiles + i])), oldTiles = [...tiles];
 newOrder.forEach((t, i) => { tiles[textTiles + i] = oldTiles[t]; });
 for (const [key, t] of known) known.set(key, newPlace.get(t) ?? t);
@@ -157,7 +162,7 @@ const raysSeen = new Set(poses.flatMap((pose) => {
 const rayNumber = new Map([...new Set([...raysSeen].map((at) => rayMap[at].tile))].sort((a, b) => a - b).map((t, i) => [t, i])), rayArt = [...rayNumber.keys()].map((t) => rayTiles[t]);
 interface RaySquare extends Tile { from: 'rays' | 'shape' | 'own'; at: number }
 const poseRays = poses.map((pose) => {
-  const own: number[][] = [], ownKnown = new Map<string, number>(), all = [...rayKnown].filter(([, t]) => rayNumber.has(t)), seen = new Map(all), kept = new Map([...known].filter(([, t]) => t < backFirst || (t >= textTiles && !spareNow.has(t))));
+  const own: number[][] = [], ownKnown = new Map<string, number>(), all = [...rayKnown].filter(([, t]) => rayNumber.has(t)), seen = new Map(all), kept = new Map([...known].filter(([, t]) => t < backFirst || (t >= textTiles && !spareNow.has(t) && !lowNow.has(t))));
   const squares = pose.rim.map(([tx, ty]): RaySquare => {
     const names = rowsOf(model.rimSquare(pose, model.RAYS, tx, ty)), at = (ty - 2) * 32 + tx, none: number[][] = [];
     for (const [from, where] of [['rays', seen], ['shape', kept]] as const) { const t = tileFor(names, BG_PALETTES, none, new Map(where)); if (!none.length) return { ...t, tile: from === 'rays' ? rayNumber.get(t.tile)! : t.tile, from, at }; none.pop(); }
@@ -234,14 +239,19 @@ if (RAYS_IN_ALL > RAY_ROOM) throw new Error('too many tiles for the rays');
 if (!rimsFit || blastTiles.length > 128 - FIRST_PART || sprites.length > SECOND_TILE) throw new Error('too many tiles');
 
 /* ---- After a win ----
- * The banner's two lines, the mark after BEST, and SOLVED!. They go over spare tiles as well, in the palette that only red things use. */
+ * The rays go where those of a loss do, and SOLVED! right after them. Both have to be at 128 and up, where a turn leaves them alone. The
+ * banner's two lines and the mark after BEST go over digits, and so do the squares where the rays meet the shape, if they need more room.
+ * All but the rays are in the palette that only red things use. */
 for (const [i, squares] of poseSquares.entries()) for (const q of squares) for (const [n, t] of q.table.entries()) {
-  const isWon = [(n / BASES.length) | 0, n % BASES.length].every((l) => BASES[l] === 'covered' || BASES[l] === 'hole');
-  if (isWon && (t.attr & 7) === model.RED_PLACE) throw new Error(`pose ${i} needs red after a win`);
+  if (isWonLook(n) && (t.attr & 7) === model.RED_PLACE) throw new Error(`pose ${i} needs red after a win`);
 }
 const winArt = model.bannerOf(''), winTile = (tx: number, ty: number, px = winArt) => bytes(Array.from({ length: 8 }, (_, y) => px[ty * 8 + y].slice(tx * 8, tx * 8 + 8).map((c) => model.WON_PALETTE.indexOf(c))));
-const winTiles = [winTile(0, 0), winTile(0, model.BANNER_ROWS - 1), winTile((21 - 1) >> 1, 3, model.bannerOf(model.MARK)), ...[1, 2].flatMap((ty) => Array.from({ length: model.SOLVED_WIDE }, (_, i) => winTile(model.SOLVED_AT + i, ty)))];
-if (winTiles.length > RAYS_IN_ALL) throw new Error('too many tiles for a win'); // that is how many come back for the next game
+const lowTiles = [winTile(0, 0), winTile(0, model.BANNER_ROWS - 1), winTile((21 - 1) >> 1, 3, model.bannerOf(model.MARK))], solvedTiles = [1, 2].flatMap((ty) => Array.from({ length: model.SOLVED_WIDE }, (_, i) => winTile(model.SOLVED_AT + i, ty)));
+const LOW_FIRST = 128 - LOW_ROOM, WIN_RIM_FIRST = LOW_FIRST + lowTiles.length, LOW_COUNT = lowTiles.length + Math.max(0, RAY_RIM_TILES - RIM_ROOM), WIN_IN_ALL = rayArt.length + solvedTiles.length;
+console.log(`boombox: after a win, ${rayArt.length} for the rays and ${solvedTiles.length} for SOLVED!: ${WIN_IN_ALL}, and room for ${RAY_ROOM}. ${LOW_COUNT} go over digits, and there is room for ${LOW_ROOM}`);
+if (WIN_IN_ALL > RAY_ROOM || LOW_COUNT > LOW_ROOM) throw new Error('too many tiles for a win');
+// The level's background is still there with the banner, when the tiles of a win are too.
+for (const [i, rims] of poseRims.entries()) for (const [b, r] of rims.entries()) for (const { tile } of r?.squares ?? []) if (tile !== undefined && (lowNow.has(tile) || (place(tile) >= RAY_FIRST && place(tile) < RAY_FIRST + RAY_ROOM && !isMore(tile)))) throw new Error(`pose ${i} with ${model.BACK_NAMES[b]} round it needs tile ${tile} after a win`);
 
 const placed = Array.from({ length: 256 }, () => Array(16).fill(0));
 tiles.forEach((t, i) => { if (!isMore(i)) placed[place(i)] = t; });
@@ -362,7 +372,7 @@ const backs = model.BACK_NAMES.map((name) => {
   if (art.length > model.BACK_TILES) throw new Error(`the background ${name} has too many tiles`);
   return [rows(2, 18), none(16), rows(0, 2), none(2), fill(art.map((t) => bytes(t.split(' ').map((r) => [...r].map(inkNumber)))), model.BACK_TILES, Array(16).fill(0)).flat()].map((data) => backBank.put(data));
 });
-const rayPlaces = rayMap.map((t) => RAY_FIRST + (rayNumber.get(t.tile) ?? 0)), rayColours = rayMap.map((t) => t.attr), rayTilesAt = backBank.put([...rayArt, ...lostTiles].flat(), 16), smallTilesAt = backBank.put([...hidden.map((t) => tiles[t]), ...worldTiles].flat(), 16), winTilesAt = backBank.put(winTiles.flat(), 16);
+const rayPlaces = rayMap.map((t) => RAY_FIRST + (rayNumber.get(t.tile) ?? 0)), rayColours = rayMap.map((t) => t.attr), rayTilesAt = backBank.put([...rayArt, ...lostTiles].flat(), 16), smallTilesAt = backBank.put([...hidden.map((t) => tiles[t]), ...worldTiles].flat(), 16), solvedTilesAt = backBank.put(solvedTiles.flat(), 16), lowTilesAt = backBank.put(lowTiles.flat(), 16);
 backs.push([...[rayPlaces.slice(64), rayColours.slice(64), rayPlaces.slice(0, 64), rayColours.slice(0, 64)].map((data) => backBank.put(data)), 0]); // these tiles are sent in another way
 const nearAt = different.map((s) => { const data = s.near.flatMap((n) => fill(n, NEAR, 255)); const to = first.bytes.length + data.length > BANK_BYTES ? bank! : first; return { bank: to.number, at: to.put(data) }; });
 
@@ -379,7 +389,7 @@ const rooms: Bank[] = [], store = (data: number[], align = 1) => {
 const faces = [0, 1, 2, 3, 4, 5], plans = [0, 1, 2].flatMap((axis) => Array.from({ length: TURN_STEPS }, (_, i) => model.turnPlan(axis, i + 1)));
 const colourOf = (theme: number) => (name: string) => rgb(model.colourOf(name, [], theme)), mapOf = <T>(f: (theme: number) => T) => THEMES.map((_, i) => f(i));
 // This is a theme_t: see below.
-const themesAt = store(mapOf((t) => [...[false, true].flatMap((open) => faces.flatMap((f) => [0, 1, 2].map((side) => rgb(model.faceColour(f, side, open, t))))), ...SPRITE_PALETTES.flat().map(colourOf(t)), ...[D, 'n1', 'n3', 'star', 'shade'].map(colourOf(t))].flatMap(word)
+const themesAt = store(mapOf((t) => [...[false, true].flatMap((open) => faces.flatMap((f) => [0, 1, 2].map((side) => rgb(model.faceColour(f, side, open, t))))), ...SPRITE_PALETTES.flat().map(colourOf(t)), ...[D, 'n1', 'n3', 'star', 'shade', 'ray'].map(colourOf(t))].flatMap(word)
   .concat(spritePalettes(t), [0, 1, 2, 3].flatMap((kind) => PICTURE_NAMES.map((p) => {
     const ink = model.inkOf(p), side = Math.max(0, kind - 1); // the same as fitsBackground, by kind
     return +(THEMES[t].mono && (p === 'flag' || (side && +p)) ? p !== 'flag' : (ink === 'n1' && kind > 0) || (ink === 'n3' && side === 1));
@@ -446,9 +456,9 @@ const defines = { TILE_BLANK: place(0), SPRITE_TILE_COUNT: sprites.length, BLAST
   HEATS: model.HEATS, COLOUR_IDLE: rgb(model.colourOf('idle')), CURSOR_COLOUR: SPRITE_PALETTES[0].indexOf('yellow'), COLOUR_IN: rgb(model.colourOf('in')),
   GLOWS: model.GLOWS, RED_SPRITE, MINE_SPRITE: 2, WHITE_SPRITE: 6, // palettes
   BURST_PICTURES: model.BURST_ROWS.length, BURST_OUT: model.BURST_OUT, SPARKS: model.SPARKS.length, BURST_TILE_COUNT: burst.count, BLOCKS: Math.max(...poses.map((p) => p.blocks.length)),
-  WIN_TOP: RAY_FIRST, WIN_BOTTOM: RAY_FIRST + 1, WIN_MARK: RAY_FIRST + 2, WIN_TITLE: RAY_FIRST + 3, WIN_TILE_COUNT: winTiles.length, SOLVED_AT: model.SOLVED_AT, SOLVED_WIDE: model.SOLVED_WIDE, RED_PLACE: model.RED_PLACE,
+  WIN_TOP: LOW_FIRST, WIN_BOTTOM: LOW_FIRST + 1, WIN_MARK: LOW_FIRST + 2, WIN_TITLE: RAY_FIRST + rayArt.length, SOLVED_TILE_COUNT: solvedTiles.length, LOW_FIRST, LOW_TILE_COUNT: lowTiles.length, LOW_COUNT, WIN_RIM_FIRST, TILES_BACK: Math.max(WIN_IN_ALL, RAYS_IN_ALL), SOLVED_AT: model.SOLVED_AT, SOLVED_WIDE: model.SOLVED_WIDE, RED_PLACE: model.RED_PLACE,
   BANNER_ROWS: model.BANNER_ROWS, BANNER_TALL: model.BANNER_TALL, BANNER_Y: model.BANNER_Y, BANNER_FRAMES: model.BANNER_FRAMES, BANNER_STEPS: model.BANNER_IN.length,
-  BACK_BANK: backBank.number, BACK_RAYS: model.BACK_NAMES.length, RAY_FIRST, RAY_TILE_COUNT: rayArt.length + lostTiles.length, RAYS_IN_ALL, RIM_ROOM, RIM_MORE_FIRST,
+  BACK_BANK: backBank.number, BACK_RAYS: model.BACK_NAMES.length, RAY_FIRST, RAY_ART_COUNT: rayArt.length, RAY_TILE_COUNT: rayArt.length + lostTiles.length, RIM_ROOM, RIM_MORE_FIRST,
   CODE_BANK, ...titles.defines, FLOOR_STEPS: title.FLOOR_STEPS, FLOOR_FRAMES: title.FLOOR_FRAMES, RAY_STEPS: title.RAY_STEPS, RAY_FRAMES: title.RAY_FRAMES, TONE_STEPS: title.TONE_STEPS, TONE_FRAMES: title.TONE_FRAMES,
   PRESS_ON: title.PRESS_ON, PRESS_OFF: title.PRESS_OFF, COLOUR_SHADOW: rgb(title.SHADOW),
   ...Object.fromEntries(model.TURNS.map((t, i) => [t, i])) };
@@ -464,7 +474,8 @@ ${Object.entries(defines).map(([k, v]) => `#define ${k} ${v}`).join('\n')}
 #define more_tiles ((const uint8_t *)${moreTilesAt})
 #define burst_tiles ((const uint8_t *)${burst.at})      /* in BACK_BANK, and so are the next one and the backdrops */
 #define ray_tiles ((const uint8_t *)${rayTilesAt})
-#define win_tiles ((const uint8_t *)${winTilesAt})
+#define solved_tiles ((const uint8_t *)${solvedTilesAt})
+#define low_tiles ((const uint8_t *)${lowTilesAt})
 #define small_tiles ((const uint8_t *)${smallTilesAt})         /* those of HIDDEN, and then of WORLD */
 #define themes ((const theme_t *)${themesAt.at})         /* in THEME_BANK, and so is the next one */
 #define turn_shades ((const uint16_t *)${turnColoursAt.at})
@@ -496,7 +507,7 @@ typedef struct { char name[8]; uint8_t mines, holes, back, backs; const uint8_t 
 typedef struct { uint8_t bank; const uint8_t *at; } far_t;     /* something in another bank */
 /* The colours of a world. covered and open have the top, left and right of each face. sprite_palette has a palette for each picture,
  * and fits_background says for each kind of cell which pictures can go in the background. */
-typedef struct { uint16_t covered[18], open[18], sprites[32], back, text, red, star, shade; uint8_t sprite_palette[${PICTURE_NAMES.length}], fits_background[${4 * PICTURE_NAMES.length}]; } theme_t;
+typedef struct { uint16_t covered[18], open[18], sprites[32], back, text, red, star, shade, ray; uint8_t sprite_palette[${PICTURE_NAMES.length}], fits_background[${4 * PICTURE_NAMES.length}]; } theme_t;
 typedef struct { uint8_t shape, theme, back, world, number, time; } level_t;     /* number is 0 for a bonus level. time is 0 if the clock counts up */
 typedef struct { uint8_t map_bank; const uint8_t *map; uint8_t tile_bank; const uint8_t *tiles; uint8_t tile_count; uint16_t colours[32]; } still_t;     /* a whole screen that is not a level */
 /* One moment of the computer's game on the title. After this come the addresses of its tiles, then the squares, each with how far it

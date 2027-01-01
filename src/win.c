@@ -54,11 +54,15 @@ void show_banner(void) BANKED {
     uint8_t *to = hidden_screen(), n;
     make_band();
     vsync();
-    far_send(BACK_BANK, VBK_TILES, (uint8_t *)(0x8000 + RAY_FIRST * 16), win_tiles, WIN_TILE_COUNT);
+    far_send(BACK_BANK, VBK_TILES, (uint8_t *)(0x8000 + WIN_TITLE * 16), solved_tiles, SOLVED_TILE_COUNT);
+    far_send(BACK_BANK, VBK_TILES, (uint8_t *)(0x9000 + LOW_FIRST * 16), low_tiles, LOW_TILE_COUNT);
     send(VBK_TILES, to, BAND, BANNER_ROWS * 2);
     send(VBK_ATTRIBUTES, to, BAND + TO_ATTRS, BANNER_ROWS * 2);
     if (to == (uint8_t *)0x9C00) LCDC_REG |= LCDCF_WIN9C00;
     else LCDC_REG &= ~LCDCF_WIN9C00;
+    read_keys();
+    vsync();                                /* the rays come after the banner, but there is time for their tiles now */
+    far_send(BACK_BANK, VBK_TILES, (uint8_t *)(0x8000 + RAY_FIRST * 16), ray_tiles, RAY_ART_COUNT);
     read_keys();
     remove_LCD(change_text);
     add_LCD(end_band);

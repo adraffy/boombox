@@ -70,7 +70,7 @@ export const THEMES: Theme[] = [
   { name: 'SPACE', back: [0, 0, 1], text: [26, 28, 31], faces: [[15, 17, 24], [9, 11, 22], [18, 12, 24], [20, 19, 18], [8, 17, 21], [21, 14, 17]], covered: [1, 0.85, 0.7], open: [0.2, 0.17, 0.14] },
   { name: 'GREEN', back: hex('0f380f'), ...one('9bbc0f') },
   { name: 'AMBER', back: hex('1c0c00'), ...one('ffb000') },
-  { name: 'ARCADE', back: [0, 0, 1], text: [31, 31, 31], faces: [[31, 30, 2], [5, 9, 31], [31, 21, 26], [31, 5, 3], [1, 29, 30], [31, 21, 9]], covered: [1, 0.95, 0.8], open: OPEN },
+  { name: 'ARCADE', back: [0, 0, 1], text: [31, 31, 31], faces: [[8, 27, 9], [5, 9, 31], [31, 21, 26], [31, 5, 3], [1, 29, 30], [31, 21, 9]], covered: [1, 0.95, 0.8], open: OPEN },
   { name: 'CGA', back: [0, 0, 0], text: [31, 31, 31], faces: [[31, 31, 31], [10, 31, 31], [31, 10, 31], [21, 21, 21], [0, 21, 21], [21, 0, 21]], covered: [1, 1, 1], open: [0.25, 0.25, 0.25] },
 ];
 const lightOf = (theme: number, face: number, k: number) => THEMES[theme].faces[face].map((v, i) => Math.min(31, Math.round(v * k + THEMES[theme].back[i] * (1 - k) * 0.6)));
@@ -82,6 +82,7 @@ export function colourOf(name: string, faces: number[] = [], theme = 0): Colour 
   if (name === 'n1' || (mono && (name === 'n2' || name === 'n3'))) return text;
   if (mono && (name === 'yellow' || name === 'star')) return INK.white;
   if (name === 'shade') { const to = colourOf('star', [], theme); return back.map((v, i) => Math.round(v + (to[i] - v) * 0.45)); } // the edge of SOLVED!
+  if (name === 'ray') { const to = mono ? text : INK.star; return back.map((v, i) => Math.round(v + (to[i] - v) * 0.36)); } // those of a win, which are gold unless everything is one colour
   if (INK[name]) return INK[name];
   const side = 'tlr'.indexOf(name[1]);
   return faceColour(faces[side], side, name[0] === 'R', theme);
@@ -207,7 +208,7 @@ export const BACKDROPS: Record<string, Backdrop> = {
   arrows: { tiles: [slanted((x, y) => x + y), slanted((x, y) => 7 - x + y)], at: (tx) => (tx < 10 ? 1 : 2) }, // stripes that point up
 };
 export const BACK_NAMES = Object.keys(BACKDROPS), BACK_INK: Record<string, string> = { '.': D, '+': 'Ct', o: 'Rt', '#': 'n1' };
-// After a loss there are rays from the middle of the screen instead. They need far more tiles, and those of a lost game's background
+// After a loss there are rays from the middle of the screen instead, and after a win too. They need far more tiles, and those of a lost game's background
 // go where the ones it has no use for were: see convert.ts.
 export const RAYS = 'rays', RAY_COUNT = 12;
 const rayAt = (x: number, y: number) => Math.floor((Math.atan2(y + 0.5 - H / 2 - 8, x + 0.5 - W / 2) / Math.PI + 1) * RAY_COUNT + 0.5) % 2 === 1;
@@ -555,7 +556,8 @@ export const HIDDEN_AT = { col: 3, x: 2, y: 2 }; // its column on the bottom lin
 export const [READY, PLAY, WON, LOST] = [0, 1, 2, 3];
 export const [COVERED, FLAGGED, OPENED, HOLE] = [0, 1, 2, 3];
 const lookOf = ({ state, exploding }: Board): Look => (state !== LOST ? null : exploding ? 'red' : 'embers'); // see tinted
-const backOf = (board: Board) => (board.back === 'none' ? 'none' : lookOf(board) === 'embers' ? RAYS : board.back || usual(board.shape).back);
+const hasWinRays = ({ state, back, banner }: Board) => state === WON && !banner && back !== 'none'; // they come with the stars
+const backOf = (board: Board) => (board.back === 'none' ? 'none' : lookOf(board) === 'embers' || hasWinRays(board) ? RAYS : board.back || usual(board.shape).back);
 const levelOf = ({ level }: Board) => (level === undefined ? undefined : LEVELS[level]);
 const minesOf = ({ shape, mines }: Board) => mines ?? SHAPES[shape].mines;
 export const poseOf = (board: Pick<Board, 'shape' | 'pose'>) => shapeOf(board.shape).poses[board.pose];
@@ -702,8 +704,11 @@ function arrowSprites(side: number, theme: number): Sprite[] {
 }
 
 const themeOf = (board: Board) => board.theme ?? usual(board.shape).theme;
-// The text is gold when the time is a new best.
-const wonNames = (board: Board): Record<string, Colour> | undefined => (board.state === WON && board.isBest && !board.banner ? { text: colourOf('star', [], themeOf(board)) } : undefined);
+// After a win the rays are gold, and so are holes on the top, which have the same colour. The text is gold when the time is a new best.
+const wonNames = (board: Board): Record<string, Colour> => ({
+  ...(board.state === WON && board.isBest && !board.banner ? { text: colourOf('star', [], themeOf(board)) } : {}),
+  ...(hasWinRays(board) ? { Rt: colourOf('ray', [], themeOf(board)) } : {}),
+});
 
 export function draw(board: Board): Shot {
   if (board.burst) return drawBurst(board);
@@ -950,6 +955,7 @@ export function drawTurn(board: Board, turn: number, step: number): Shot {
   if (hasArrows) sprites.push(...arrowSprites(poseOf(board).faces[board.cursor].side, theme)); // the same ones until it stops
   const names: Record<string, Colour> = { Cl: faceColour(board.facing[1], 1, false, theme), ...wonNames(board) };
   plan.order.forEach((side, i) => { if (side !== undefined) for (const open of [false, true]) names[`${open ? 'R' : 'C'}${i}`] = turnColour(plan, i, at.facing[side], open, theme); });
+  if (hasWinRays(board)) names.R0 = colourOf('ray', [], theme);
   return { bg, ...dropCrowded(sprites), names, look: lookOf(board), glow: board.glow, theme };
 }
 
