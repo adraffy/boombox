@@ -20,7 +20,15 @@ Run `make test` and `make check` before calling work done, and look at the scree
 
 Keep a copy of every picture and GIF you make for the user in `samples/`, with the date and time first in its name. Git ignores that folder.
 
-GitHub builds and tests every push (`.github/workflows/build.yml`). Pushing a tag like `v1.0` publishes a release with `boombox.gbc`, so only do that when the user asks.
+GitHub builds and tests every push (`.github/workflows/build.yml`). Pushing a tag like `v0.2` publishes a release with `boombox.gbc`, so only do that when the user asks.
+
+Versions are only in the tags. They are `v0.1`, `v0.2` and so on for dev releases, `v0.2.1` for one that only fixes something, and `v1.0` when the user says the game is finished. The tag's message is the release's notes, for players:
+
+```sh
+git tag -a v0.2 --cleanup=whitespace -F notes.md && git push origin v0.2
+```
+
+GitHub's file is not the same as one built on a Mac, since the compiler there writes the same code a little differently. The tests run on both.
 
 ## The real console
 

@@ -1,4 +1,4 @@
-# Builds and tests every push. Pushing a tag like v1.0 also makes a release with boombox.gbc in it.
+# Builds and tests every push. Pushing a tag like v1.0 also makes a release with boombox.gbc in it. The tag's message is its notes.
 name: build
 on:
   push:
@@ -38,9 +38,13 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           name: boombox
-      - run: gh release create "$GITHUB_REF_NAME" boombox.gbc --repo "$GITHUB_REPOSITORY" --title "Boombox $GITHUB_REF_NAME" --generate-notes
+      # The checkout leaves out the tag's message, so this gets it.
+      - run: git fetch --force origin "refs/tags/${GITHUB_REF_NAME}:refs/tags/${GITHUB_REF_NAME}"
+      - run: git for-each-ref --format='%(contents)' "refs/tags/$GITHUB_REF_NAME" > notes.md
+      - run: gh release create "$GITHUB_REF_NAME" boombox.gbc --repo "$GITHUB_REPOSITORY" --title "Boombox $GITHUB_REF_NAME" --notes-file notes.md
         env:
           GH_TOKEN: ${{ github.token }}
