@@ -22,6 +22,7 @@
 
 #define BOTTOM_LINE (MAP_TILES + 15 * 32)
 #define TO_ATTRS    0x200                /* from a place in MAP_TILES to the one in MAP_ATTRS */
+#define TO_TURN_ATTRS 0x400              /* and to the one in TURN_ATTRS */
 
 enum { STATE_READY, STATE_PLAY, STATE_WON, STATE_LOST };
 enum { COVERED, FLAGGED, OPENED, HOLE };
@@ -101,7 +102,8 @@ uint8_t show_map(uint8_t from, uint8_t page) BANKED;                /* map.c */
 void show_cheer(uint8_t n) BANKED;                  /* cheer.c. The next one can only be called from CODE_BANK */
 void send_all(uint8_t rom_bank, uint8_t bank, uint8_t tile, const uint8_t *from, uint8_t count);
 #define ROWS_18 (18 * 32)                           /* a whole screen of a tile map */
-void draw_bottom(void) BANKED;                      /* words.c. The next seven can only be called from CODE_BANK */
+void keep_bottom(void) BANKED;                      /* words.c, and so is the next one */
+void draw_bottom(void) BANKED;                      /* The next seven can only be called from CODE_BANK */
 void bottom_text(uint8_t x, const char *s);
 void bottom_name(uint8_t x, const char *s);         /* up to a space */
 uint8_t *put_text(uint8_t *to, const char *s);      /* to is in MAP_TILES. These return the place after it */

@@ -103,6 +103,7 @@ void play_turn(uint8_t which) {
         if (n) send(!middle, middle ? (uint8_t *)(0x8000 + SECOND_TILE * 16) : (uint8_t *)(0x8800 + FIRST_PART * 16), TURN_TILES, n);
         read_keys();
 
+        if (state == STATE_WON) keep_bottom();
         screen = hidden_screen();
         DISABLE_OAM_DMA;                /* keep the old sprites until the new ones are all there */
         place_sprites(&p);

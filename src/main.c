@@ -774,8 +774,13 @@ static void change_view(uint8_t which) {
     else if (cursor >= pose->full) cursor = pose->full - 1;
 }
 
+/* A solved shape turns by itself once nothing has been pressed for a while, until you press something. */
+#define IDLE_WAIT   240             /* frames */
+#define IDLE_EVERY  120             /* from one turn to the next */
+uint8_t idle;                       /* how long nothing has been pressed. The playtest reads this */
+
 static void turn(uint8_t which) {
-    play(SOUND_TURN);
+    if (!idle) play(SOUND_TURN);
     if (which & 1) {            /* a backward turn is a forward one from the far end */
         change_view(which);
         play_turn(which);
@@ -908,6 +913,13 @@ void main(void) {
             continue;
         }
         if (fresh & J_B) turned = 0;
+        if (state != STATE_WON || keys || fresh) {
+            idle = 0;
+        } else if (++idle == IDLE_WAIT) {
+            idle = IDLE_WAIT - IDLE_EVERY;
+            turn(SPIN_LEFT);
+            changed = 1;
+        }
         if (direction != NONE) {
             if (pressed_with_b || state >= STATE_WON) {
                 turned = 1;

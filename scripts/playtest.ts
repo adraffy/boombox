@@ -1073,6 +1073,49 @@ for (const part of [0, 1]) test(`a win: the banner comes in, goes up and turns i
   }
 });
 
+for (const [name, seconds] of [['THREE', 61], ['CROSS', 41], ['WEB', 123]] as [string, number][]) // CROSS is a bonus level here, which has other text
+  test(`a win: ${name} turns by itself when nothing is pressed, every frame is right, and the text stays`, async () => {
+  const gb = await boot(CUBE, 30, true), level = LEVELS.findIndex((l) => SHAPES[l.shape].name === name && !l.number === (name === 'CROSS')), { poses } = shapeOf(LEVELS[level].shape);
+  menuTo(gb, ROW.MINES); press(gb, 'left'); press(gb, 'A');
+  goToLevel(gb, level);
+  // For as long as nothing happens, and then until the shape has turned. Gives back how long it took to start.
+  const watch = (where: string) => {
+    const before = read(gb), after = turned(before, 0), frames: Buffer[] = [], start = gb.pixels();
+    let at = 0, now = start;
+    for (let f = 1; frames.length < 4; f++) { check(f < 400, `${where}: it did not turn`); gb.frame(); const next = gb.pixels(); if (!next.equals(now)) { if (!at) at = f; frames.push(next); now = next; check(f - at <= 15, `${where}: the turn took ${f - at} frames`); } }
+    [0, 1, 2].forEach((step) => comparePixels(gb, model.flatten(model.drawTurn(before, 0, step)), frames[step], `${where}, picture ${step + 1}`));
+    settle(gb);
+    check(read(gb).view.join() === after.view.join() && gb.get('pose_number') === poses[before.pose].next[0], `${where}: it turned the wrong way`);
+    checkScreen(gb, `${where}, after the turn`);
+    return at;
+  };
+  for (const isBest of [true, false]) {
+    win(gb, name, seconds + (isBest ? 0 : LEVELS[level].time ? -1 : 1));
+    check(!!gb.get('new_best') === isBest, 'that is not what the time should be');
+    const first = watch(`${name}, the first turn`);
+    check(first > 200 && first < 250, `it started after ${first} frames`);
+    for (let i = 2; i < 6; i++) { const wait = watch(`${name}, turn ${i}`); check(wait > 90 && wait < 125, `turn ${i} came after ${wait} frames`); }
+    for (const key of ['A', 'B', 'left', 'up'] as const) {
+      gb.frame(60); press(gb, key);
+      checkScreen(gb, `${name}, after ${key}`);
+      const wait = watch(`${name}, after ${key}`);
+      check(wait > 200 && wait < 250, `${key} only held it up for ${wait} frames`);
+    }
+    gb.frame(60); press(gb, 'start'); settle(gb);
+    check(gb.get('state') === READY, 'START did not go on');
+    goToLevel(gb, level);
+  }
+  // Only a solved one does.
+  const still = (where: string) => { const { view } = read(gb); gb.frame(400); check(read(gb).view.join() === view.join(), `${where}: it turned by itself`); };
+  still('before a game');
+  press(gb, 'A');
+  if (gb.get('state') === PLAY) still('during a game');
+  nearlyWon(gb, 9);
+  goTo(gb, read(gb).mine.indexOf(true)); press(gb, 'A');
+  check(gb.get('state') === LOST, 'that was not a mine');
+  still('after a loss');
+});
+
 test('a win: any button takes the banner away, and START goes straight on', async () => {
   const gb = await boot(CUBE, 30, true);
   menuTo(gb, ROW.MINES); press(gb, 'left'); press(gb, 'A');
@@ -1231,6 +1274,7 @@ test('sounds: everything you do makes the right one', async () => {
   board({}, true); tap('a mine', 'A', 'HIT BLINK BOOM');
   tap('again', 'start', 'START');
   nearlyWon(gb, 50); tap('the best time', 'A', 'BEST');
+  hears('a solved shape that turns by itself', '', () => gb.frame(400));
   hears('on to the next level', 'START NEXT', () => press(gb, 'start')); goToLevel(gb, CUBE);
   nearlyWon(gb, 60); hears('solving it, skipping the banner and turning at once', 'SOLVED', () => { gb.hold('A'); gb.frame(4); gb.hold(); gb.frame(12); press(gb, 'B'); const { pose } = read(gb); gb.hold('left'); gb.frame(4); gb.hold(); check(gb.get('sound_now'), 'the tune was over already'); settle(gb); check(read(gb).facing.join() !== '0,1,2,3,4,5' || read(gb).pose !== pose, 'it did not turn'); });
 

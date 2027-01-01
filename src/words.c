@@ -55,6 +55,15 @@ void bottom_name(uint8_t x, const char *s) {
     put_name(BOTTOM_LINE + x, s);
 }
 
+/* The same while a solved shape turns. Its colours are somewhere else then, and a turn only changes the text's, not those of BEST!. */
+#define TURN_LINE (BOTTOM_LINE + TO_TURN_ATTRS)
+void keep_bottom(void) BANKED {
+    draw_bottom();
+    memset(TURN_LINE + 1, 0, 8);
+    memset(TURN_LINE + 14, 0, 5);
+    if (new_best) memset(TURN_LINE - 32 + 1, RED_PLACE, 5);
+}
+
 void draw_bottom(void) BANKED {
     uint8_t *to = BOTTOM_LINE + 1, percent = 0;
     if (menu) {

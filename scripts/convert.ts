@@ -239,17 +239,18 @@ if (RAYS_IN_ALL > RAY_ROOM) throw new Error('too many tiles for the rays');
 if (!rimsFit || blastTiles.length > 128 - FIRST_PART || sprites.length > SECOND_TILE) throw new Error('too many tiles');
 
 /* ---- After a win ----
- * The rays go where those of a loss do, and SOLVED! right after them. Both have to be at 128 and up, where a turn leaves them alone. The
- * banner's two lines and the mark after BEST go over digits, and so do the squares where the rays meet the shape, if they need more room.
+ * The rays go where those of a loss do, and right after them come SOLVED! and the mark after BEST. All of it has to be at 128 and up, where a
+ * turn leaves it alone. There are no numbers then, so the leaning digits at the end can go too. The banner's two lines go over digits as
+ * well, and so do the squares where the rays meet the shape, if they need more room.
  * All but the rays are in the palette that only red things use. */
 for (const [i, squares] of poseSquares.entries()) for (const q of squares) for (const [n, t] of q.table.entries()) {
   if (isWonLook(n) && (t.attr & 7) === model.RED_PLACE) throw new Error(`pose ${i} needs red after a win`);
 }
 const winArt = model.bannerOf(''), winTile = (tx: number, ty: number, px = winArt) => bytes(Array.from({ length: 8 }, (_, y) => px[ty * 8 + y].slice(tx * 8, tx * 8 + 8).map((c) => model.WON_PALETTE.indexOf(c))));
-const lowTiles = [winTile(0, 0), winTile(0, model.BANNER_ROWS - 1), winTile((21 - 1) >> 1, 3, model.bannerOf(model.MARK))], solvedTiles = [1, 2].flatMap((ty) => Array.from({ length: model.SOLVED_WIDE }, (_, i) => winTile(model.SOLVED_AT + i, ty)));
-const LOW_FIRST = 128 - LOW_ROOM, WIN_RIM_FIRST = LOW_FIRST + lowTiles.length, LOW_COUNT = lowTiles.length + Math.max(0, RAY_RIM_TILES - RIM_ROOM), WIN_IN_ALL = rayArt.length + solvedTiles.length;
-console.log(`boombox: after a win, ${rayArt.length} for the rays and ${solvedTiles.length} for SOLVED!: ${WIN_IN_ALL}, and room for ${RAY_ROOM}. ${LOW_COUNT} go over digits, and there is room for ${LOW_ROOM}`);
-if (WIN_IN_ALL > RAY_ROOM || LOW_COUNT > LOW_ROOM) throw new Error('too many tiles for a win');
+const lowTiles = [winTile(0, 0), winTile(0, model.BANNER_ROWS - 1)], solvedTiles = [...[1, 2].flatMap((ty) => Array.from({ length: model.SOLVED_WIDE }, (_, i) => winTile(model.SOLVED_AT + i, ty))), winTile((21 - 1) >> 1, 3, model.bannerOf(model.MARK))];
+const LOW_FIRST = 128 - LOW_ROOM, WIN_RIM_FIRST = LOW_FIRST + lowTiles.length, LOW_COUNT = lowTiles.length + Math.max(0, RAY_RIM_TILES - RIM_ROOM), WIN_IN_ALL = rayArt.length + solvedTiles.length, WIN_ROOM = RAY_ROOM + (RAY_FIRST + RAY_ROOM === leaningFirst ? leaning.length : 0);
+console.log(`boombox: after a win, ${rayArt.length} for the rays and ${solvedTiles.length} for SOLVED!: ${WIN_IN_ALL}, and room for ${WIN_ROOM}. ${LOW_COUNT} go over digits, and there is room for ${LOW_ROOM}`);
+if (WIN_IN_ALL > WIN_ROOM || LOW_COUNT > LOW_ROOM) throw new Error('too many tiles for a win');
 // The level's background is still there with the banner, when the tiles of a win are too.
 for (const [i, rims] of poseRims.entries()) for (const [b, r] of rims.entries()) for (const { tile } of r?.squares ?? []) if (tile !== undefined && (lowNow.has(tile) || (place(tile) >= RAY_FIRST && place(tile) < RAY_FIRST + RAY_ROOM && !isMore(tile)))) throw new Error(`pose ${i} with ${model.BACK_NAMES[b]} round it needs tile ${tile} after a win`);
 
@@ -456,7 +457,7 @@ const defines = { TILE_BLANK: place(0), SPRITE_TILE_COUNT: sprites.length, BLAST
   HEATS: model.HEATS, COLOUR_IDLE: rgb(model.colourOf('idle')), CURSOR_COLOUR: SPRITE_PALETTES[0].indexOf('yellow'), COLOUR_IN: rgb(model.colourOf('in')),
   GLOWS: model.GLOWS, RED_SPRITE, MINE_SPRITE: 2, WHITE_SPRITE: 6, // palettes
   BURST_PICTURES: model.BURST_ROWS.length, BURST_OUT: model.BURST_OUT, SPARKS: model.SPARKS.length, BURST_TILE_COUNT: burst.count, BLOCKS: Math.max(...poses.map((p) => p.blocks.length)),
-  WIN_TOP: LOW_FIRST, WIN_BOTTOM: LOW_FIRST + 1, WIN_MARK: LOW_FIRST + 2, WIN_TITLE: RAY_FIRST + rayArt.length, SOLVED_TILE_COUNT: solvedTiles.length, LOW_FIRST, LOW_TILE_COUNT: lowTiles.length, LOW_COUNT, WIN_RIM_FIRST, TILES_BACK: Math.max(WIN_IN_ALL, RAYS_IN_ALL), SOLVED_AT: model.SOLVED_AT, SOLVED_WIDE: model.SOLVED_WIDE, RED_PLACE: model.RED_PLACE,
+  WIN_TOP: LOW_FIRST, WIN_BOTTOM: LOW_FIRST + 1, WIN_MARK: RAY_FIRST + WIN_IN_ALL - 1, WIN_TITLE: RAY_FIRST + rayArt.length, SOLVED_TILE_COUNT: solvedTiles.length, LOW_FIRST, LOW_TILE_COUNT: lowTiles.length, LOW_COUNT, WIN_RIM_FIRST, TILES_BACK: Math.max(WIN_IN_ALL, RAYS_IN_ALL), SOLVED_AT: model.SOLVED_AT, SOLVED_WIDE: model.SOLVED_WIDE, RED_PLACE: model.RED_PLACE,
   BANNER_ROWS: model.BANNER_ROWS, BANNER_TALL: model.BANNER_TALL, BANNER_Y: model.BANNER_Y, BANNER_FRAMES: model.BANNER_FRAMES, BANNER_STEPS: model.BANNER_IN.length,
   BACK_BANK: backBank.number, BACK_RAYS: model.BACK_NAMES.length, RAY_FIRST, RAY_ART_COUNT: rayArt.length, RAY_TILE_COUNT: rayArt.length + lostTiles.length, RIM_ROOM, RIM_MORE_FIRST,
   CODE_BANK, ...titles.defines, FLOOR_STEPS: title.FLOOR_STEPS, FLOOR_FRAMES: title.FLOOR_FRAMES, RAY_STEPS: title.RAY_STEPS, RAY_FRAMES: title.RAY_FRAMES, TONE_STEPS: title.TONE_STEPS, TONE_FRAMES: title.TONE_FRAMES,

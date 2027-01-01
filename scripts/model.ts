@@ -946,6 +946,7 @@ export function drawTurn(board: Board, turn: number, step: number): Shot {
     const states = slots.reduce((n, s, k) => n | +(looks[s].base === 'open' || looks[s].base === 'hole') << k, 0);
     picture.tables[i][states].names.forEach((n, p) => { bg[ty * 8 + (p >> 3)][tx * 8 + (p & 7)] = n; });
   });
+  if (board.state === WON) writeWon(bg, board); // it may be turning by itself, and then this should not blink
   looks.forEach(({ picture: name }, s) => {
     const spot = picture.spots[s];
     if (!name || !spot || sprites.length === (hasArrows ? 40 - ARROW_PLACES.length : 40)) return;
