@@ -22,7 +22,7 @@ Keep a copy of every picture and GIF you make for the user in `samples/`, with t
 
 GitHub builds and tests every push (`.github/workflows/build.yml`). Pushing a tag like `v0.2` publishes a release with `boombox.gbc`, so only do that when the user asks.
 
-Versions are only in the tags. They are `v0.1`, `v0.2` and so on for dev releases, `v0.2.1` for one that only fixes something, and `v1.0` when the user says the game is finished. The tag's message is the release's notes, for players:
+Versions are only in the tags. They are `v0.1`, `v0.2` and so on for dev releases, `v0.2.1` for one that only fixes something, and `v1.0` when the user says the game is finished. The title shows it in the corner, with a + for a build of anything after the tag: the Makefile puts it in `build/version.txt`. The tag's message is the release's notes, for players:
 
 ```sh
 git tag -a v0.2 --cleanup=whitespace -F notes.md && git push origin v0.2

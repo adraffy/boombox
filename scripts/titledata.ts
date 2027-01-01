@@ -5,7 +5,7 @@
 import * as model from './model.ts';
 import type { Colour, Sprite } from './model.ts';
 import { D, SPRITE_PALETTES } from './model.ts';
-import { FILM, FLOOR_STEPS, HORIZON, RAY_STEPS, TEXT_ROW, TONE_STEPS, outlineAt, titleAt, tonesAt } from './title.ts';
+import { FILM, FLOOR_STEPS, HORIZON, RAY_STEPS, TEXT_ROW, TONE_STEPS, VERSION, outlineAt, titleAt, tonesAt } from './title.ts';
 
 export interface Room { number: number; bytes: number[]; put(data: number[], align?: number): number }
 interface Place { bank: number; at: number }
@@ -92,7 +92,7 @@ export function titleData({ newBank, size, bytes, rgb, sprites, blastTiles, blas
   /* Where the tiles go. Places count from 0x8800, so tile 128 is place 0. Bank 1 has the rays and what never moves, and bank 0 the floor
    * and the cube, twice, since one is on show while the next is sent. */
   const FIXED = rays.art.length, CUBE = floor.art.length;
-  console.log(`title: ${rays.art.length} tiles for the rays, ${floor.art.length} for the floor, ${fixed.art.length} that stay, and up to ${cubeRoom} for the cube. ${FILM.length} scenes in ${filmBanks.length} banks`);
+  console.log(`title: ${VERSION}, with ${rays.art.length} tiles for the rays, ${floor.art.length} for the floor, ${fixed.art.length} that stay, and up to ${cubeRoom} for the cube. ${FILM.length} scenes in ${filmBanks.length} banks`);
   if (FIXED + fixed.art.length > 256 || CUBE + cubeRoom * 2 > 256 || cubeRoom > 96) throw new Error('too many tiles for the title');
   const placeOf = ({ group, tile }: { group: Group; tile: number }) => (128 + tile + (group === fixed ? FIXED : 0)) & 255;
   const lay = maps.map((map) => ({ tiles: store(map.map(placeOf)), attrs: store(map.map(({ group, attr }) => attr | (group === floor ? 0 : 8))) }));

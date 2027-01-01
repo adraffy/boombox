@@ -1,5 +1,6 @@
 // The title screen: letters, rays that turn, and a floor that moves. The cube on it is a small level, MINI, that the computer plays.
 // drawTitle says what every pixel should be. convert.ts makes the tiles from the same functions.
+import { existsSync, readFileSync } from 'node:fs';
 import * as model from './model.ts';
 import type { Board, Colour, Pixel, Shot } from './model.ts';
 import { COVERED, D, FLAGGED, FONT, H, LOST, MINI, OPENED, PLAY, W, WON, poseOf, shapeOf, turned } from './model.ts';
@@ -207,9 +208,19 @@ const { close, glow } = shapeOf(MINI).poses[0];
 export const outlineAt = (x: number, y: number) => (y + LIFT < H && !hasLetter(x >> 3, y >> 3) ? glow[y + LIFT][x] : null);
 // Where the letters of PRESS START have ink.
 export const pressAt = (x: number, y: number) => { const at = x - (W - PRESS.length * 8) / 2, picture = FONT[PRESS[at >> 3]]; return !!picture && picture.split(' ')[y - TEXT_ROW * 8]?.[(at & 7) - 1] === '#'; };
+// The version is in the bottom-right corner, in the colour of the floor's lines so that it does not blink. The Makefile gets it from the tag.
+export const VERSION = existsSync('build/version.txt') ? readFileSync('build/version.txt', 'utf8').trim() : 'dev';
+const TINY: Record<string, string> = {
+  0: '### #.# #.# #.# ###', 1: '.#. ##. .#. .#. ###', 2: '### ..# ### #.. ###', 3: '### ..# ### ..# ###', 4: '#.# #.# ### ..# ..#', 5: '### #.. ### ..# ###', 6: '### #.. ### #.# ###', 7: '### ..# ..# ..# ..#',
+  8: '### #.# ### #.# ###', 9: '### #.# ### ..# ###', '.': '. . . . #', '+': '... .#. ### .#. ...', v: '... #.# #.# #.# .#.', d: '..# ..# ### #.# ###', e: '... ### #.# ##. ###',
+};
+const versionRows = [0, 1, 2, 3, 4].map((row) => [...VERSION].map((c) => { if (!TINY[c]) throw new Error(`the title has no ${c} for the version ${VERSION}`); return TINY[c].split(' ')[row]; }).join('.'));
+const VERSION_X = W - 2 - versionRows[0].length, VERSION_Y = H - 6;
+if (VERSION_X < 129) throw new Error(`the version ${VERSION} is too long for the title`);
+const versionAt = (x: number, y: number) => versionRows[y - VERSION_Y]?.[x - VERSION_X] === '#';
 // One pixel without the cube: # and o for a letter and its shadow, + for a ray or a line of the floor, or . for the back.
 export function titleAt(x: number, y: number, floor: number, ray: number): string {
-  if (y >= TEXT_ROW * 8) return pressAt(x, y) ? '#' : Math.abs(x - 80) < 48 || !isLine(x, y, floor) ? '.' : '+';
+  if (y >= TEXT_ROW * 8) return pressAt(x, y) ? '#' : versionAt(x, y) ? '+' : Math.abs(x - 80) < 48 || x > VERSION_X - 4 || !isLine(x, y, floor) ? '.' : '+';
   const c = letterAt(x, y);
   return c !== '.' ? c : !close[(y + LIFT) * W + x] && (y < HORIZON ? isRay(x, y, ray) : isLine(x, y, floor)) ? '+' : '.';
 }
